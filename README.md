@@ -1,10 +1,9 @@
 # Emberhold
 
-A virtual tabletop for D&D that runs in your browser. Make a battle map in one click, send your friends a link, and play. No downloads, no accounts, no paywalled features.
+A virtual tabletop for D&D that runs in your browser. Build or import a battle map, send your friends a link, and play. No downloads, no accounts, no paywalled features.
 
 ## What's in it today
 
-- **Instant maps.** Pick Dungeon, Cavern, Forest or Tavern and get a finished, decorated map. Click again for a new variation.
 - **Easy map builder.** Paint the ground, drag out rooms (walls go up by themselves), draw walls, drop in doors, fill areas, and place objects like trees, torches, chests and pillars. Ctrl+Z undoes. Or upload your own map image and build on top of it.
 - **Hand-drawn look, no asset packs.** Every floor, wall and object is drawn by the app, with soft wall shadows, flickering torch and campfire light, and shimmering water and lava.
 - **Real-time table.** Everyone sees moves, map edits, and rolls instantly. Players can open and close doors (double-click).

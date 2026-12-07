@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { roll } from '../public/js/shared/dice.js';
 import { validateMap, validateProp, resizeMap, createMap, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
-import { generate, GENERATORS } from '../public/js/shared/generator.js';
 import { parse as parseDice } from '../public/js/shared/dice.js';
 import { simulate, resolveAttack, attacksOf, gap, lineOfSight, sideOf, alive, narrate } from '../public/js/shared/combat.js';
 import { HEROES } from '../public/js/shared/bestiary.js';
@@ -129,7 +128,6 @@ function newToken(data, isGM, playerId) {
 }
 
 
-const darkGenerator = (g) => g === 'dungeon' || g === 'cave';
 
 // Voice chat connects browsers directly. A STUN server helps them find each other;
 // set ICE_SERVERS (JSON) to add a TURN server for very strict networks.
@@ -331,11 +329,11 @@ io.on('connection', (socket) => {
     if (!requireGM()) return;
     let map;
     try {
-      map = data?.generator ? generate(data.generator, data.w ?? 30, data.h ?? 20, Date.now()) : createMap(data?.w ?? 30, data?.h ?? 20, 3);
+      map = createMap(data?.w ?? 30, data?.h ?? 20, 3);
     } catch {
       map = createMap(30, 20, 3);
     }
-    const s = createScene(str(data?.name, 40) || 'New scene', map, { light: darkGenerator(data?.generator) ? 'dark' : 'day' });
+    const s = createScene(str(data?.name, 40) || 'New scene', map, { light: 'day' });
     room.scenes[s.id] = s;
     room.sceneOrder.push(s.id);
     touch();
@@ -408,11 +406,7 @@ io.on('connection', (socket) => {
     const s = requireGM() && scene(data?.sceneId);
     if (!s) return;
     let map;
-    if (data.generator) {
-      if (!GENERATORS[data.generator]) return;
-      map = generate(data.generator, clampSize(data.w ?? s.map.w), clampSize(data.h ?? s.map.h), Number(data.seed) || Date.now());
-      map.bg = null;
-    } else if (data.resize) {
+    if (data.resize) {
       map = resizeMap(s.map, data.w, data.h);
     } else if (data.clear) {
       map = createMap(s.map.w, s.map.h, Number.isInteger(data.fill) ? data.fill : 0);
@@ -421,7 +415,7 @@ io.on('connection', (socket) => {
     }
     if (!map) return;
     s.map = map;
-    const light = data.generator ? (darkGenerator(data.generator) ? 'dark' : 'day') : s.fog?.light;
+    const light = s.fog?.light;
     s.fog = cleanFog({ mode: s.fog?.mode, light }, map);
     refreshZones(s);
     touch();

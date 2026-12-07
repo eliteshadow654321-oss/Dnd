@@ -3,7 +3,6 @@ import { store, on, emit, currentScene } from './store.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, modal } from './util.js';
 import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap } from './shared/map.js';
-import { GENERATORS, generate } from './shared/generator.js';
 import { propIcon, PROP_ART, cellHash } from './textures.js';
 import { paintGround } from './mapart.js';
 import { parseUVTT, guessGrid } from './shared/uvtt.js';
@@ -38,7 +37,6 @@ const SCATTER_SETS = [
   ['tavern', 'Tavern', ['table', 'chair', 'barrel']],
 ];
 const GROUND_ORDER = [3, 4, 6, 9, 1, 8, 10, 2, 5, 11, 7];
-const SIZES = { small: [20, 14], medium: [32, 22], large: [46, 32] };
 
 // Little painted previews, made once and kept.
 const art = new Map();
@@ -52,28 +50,6 @@ function cached(key, make) {
   }
   return art.get(key);
 }
-function genThumb(kind) {
-  return cached(`gen:${kind}`, () => {
-    const map = generate(kind, 22, 14, 4242);
-    const ppc = 12;
-    const g = paintGround(map, false, ppc);
-    const c = document.createElement('canvas');
-    c.width = g.canvas.width;
-    c.height = g.canvas.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(g.canvas, 0, 0);
-    ctx.scale(ppc, ppc);
-    for (const p of map.props) {
-      ctx.save();
-      ctx.translate(p.x + 0.5, p.y + 0.5);
-      ctx.rotate(((p.rot || 0) * Math.PI) / 180);
-      ctx.scale(p.scale || 1, p.scale || 1);
-      PROP_ART[p.type]?.(ctx, Math.floor(cellHash(p.x, p.y) * 1e6), 0);
-      ctx.restore();
-    }
-    return c.toDataURL('image/jpeg', 0.85);
-  });
-}
 function groundThumb(id) {
   return cached(`ground:${id}`, () => {
     const map = createMap(MIN_SIZE, MIN_SIZE, id);
@@ -83,7 +59,6 @@ function groundThumb(id) {
 const propThumb = (k) => cached(`prop:${k}`, () => propIcon(k));
 
 let open = false;
-let genSize = 'medium';
 
 export function initBuildPanel() {
   store.build.autoWall = true;
@@ -116,15 +91,7 @@ function render() {
   const usesBrush = ['paint', 'wall', 'erase', 'scatter'].includes(tool.id);
   p.innerHTML = `
     <div>
-      <h3>Instant map <button class="close" title="Close builder">✕</button></h3>
-      <div class="gen-grid">${Object.entries(GENERATORS).map(([k, g]) => `<button class="gen" data-gen="${k}" title="${g.blurb}"><span class="gen-pic" style="background-image:url(${genThumb(k)})"></span><b>${g.name}</b><small>${g.blurb}</small></button>`).join('')}</div>
-      <div class="row" style="margin-top:8px">
-        <div class="seg" id="gen-size">${Object.keys(SIZES).map((s) => `<button data-size="${s}" class="${s === genSize ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
-      </div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">Click again for a new variation. Ctrl+Z brings back the last one.</p>
-    </div>
-    <div>
-      <h3>Tools</h3>
+      <h3>Tools <button class="close" title="Close builder">✕</button></h3>
       <div class="tool-grid">${BUILD_TOOLS.map((t) => `<button class="btool ${t.id === tool.id ? 'on' : ''}" data-btool="${t.id}" title="${t.name}"><span class="i">${t.icon}</span>${t.name}</button>`).join('')}</div>
       <div class="tool-help">${tool.help}</div>
     </div>
@@ -277,17 +244,6 @@ async function onClick(e) {
   const s = currentScene();
   const b = store.build;
   if (btn.classList.contains('close')) return toggle(false);
-  if (btn.dataset.gen) {
-    emit('map:before-replace', { sceneId: s.id, map: s.map });
-    const [w, h] = SIZES[genSize];
-    send('map:replace', { sceneId: s.id, generator: btn.dataset.gen, w, h, seed: Math.floor(Math.random() * 1e9) });
-    return;
-  }
-  if (btn.dataset.size) {
-    genSize = btn.dataset.size;
-    $$('#gen-size button').forEach((x) => x.classList.toggle('on', x === btn));
-    return;
-  }
   if (btn.dataset.btool) {
     setTool(btn.dataset.btool);
     render();

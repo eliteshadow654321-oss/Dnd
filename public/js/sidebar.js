@@ -3,7 +3,6 @@ import { store, on, emit, currentScene, canControl } from './store.js';
 import { openBuilder } from './builder.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
-import { GENERATORS } from './shared/generator.js';
 import { MONSTERS } from './shared/bestiary.js';
 import { request } from './net.js';
 
@@ -547,8 +546,7 @@ function renderScenes() {
     }).join('')}</div>
     <div class="section-title">New scene</div>
     <div class="gen-grid">
-      <button class="gen" data-new=""><span class="ico">⬜</span><b>Blank</b><small>Grassy field to build on</small></button>
-      ${Object.entries(GENERATORS).map(([k, g]) => `<button class="gen" data-new="${k}"><b>${g.name}</b><small>${g.blurb}</small></button>`).join('')}
+      <button class="gen" data-new=""><span class="ico">⬜</span><b>Blank</b><small>Grassy field to build on, or import a map into it</small></button>
     </div>`;
   panel.onclick = async (e) => {
     const b = e.target.closest('button');
@@ -567,11 +565,10 @@ function renderScenes() {
         <div class="actions"><button class="btn" value="cancel">Keep it</button><button class="btn danger">Delete</button></div>`);
       if (f) send('scene:delete', { id: b.dataset.delete });
     } else if ('new' in b.dataset) {
-      const kind = b.dataset.new;
-      const name = kind ? `${GENERATORS[kind].name} ${store.sceneOrder.length + 1}` : `Scene ${store.sceneOrder.length + 1}`;
-      const size = kind === 'tavern' ? [28, 20] : [32, 22];
+      const name = `Scene ${store.sceneOrder.length + 1}`;
+      const size = [32, 22];
       const { request } = await import('./net.js');
-      const res = await request('scene:create', { name, generator: kind || null, w: size[0], h: size[1] });
+      const res = await request('scene:create', { name, w: size[0], h: size[1] });
       if (res?.id) {
         store.viewScene = res.id;
         store.selected = null;
