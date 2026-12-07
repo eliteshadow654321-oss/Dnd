@@ -15,6 +15,7 @@ import { brainEnabled } from './brain.js';
 import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './solo.js';
 import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
 import { cleanSheet } from '../public/js/shared/sheet.js';
+import { ddbCharacterId } from '../public/js/shared/sheetimport.js';
 import { castSpell, shortRest, longRest, deathSave } from '../public/js/shared/play.js';
 import { resolveArea, concentrationCheck, startConcentration, dropConcentration, tickEffects, cleanEffects, spellDuration, tokenInCells, SAVE_ABILITIES, ABILITY_NAME } from '../public/js/shared/effects.js';
 import { templateGeom } from '../public/js/shared/areas.js';
@@ -546,6 +547,27 @@ io.on('connection', (socket) => {
     pushChat({ from: me.playerId, name: t.name, color: t.color || who?.color, label: str(label, 60), roll: result, gmOnly: !!t.hidden });
     return result;
   };
+
+  // D&D Beyond: fetch a character the player has set to Public, the same data its own sheet loads
+  let lastDdb = 0;
+  socket.on('ddb:fetch', async (data, ack) => {
+    const reply = (r) => typeof ack === 'function' && ack(r);
+    if (!room || !me) return reply({ error: 'Join a table first.' });
+    const id = ddbCharacterId(data?.url);
+    if (!id) return reply({ error: 'Paste the link to the character, like https://www.dndbeyond.com/characters/12345678' });
+    if (Date.now() - lastDdb < 3000) return reply({ error: 'One moment, then try again.' });
+    lastDdb = Date.now();
+    try {
+      const res = await fetch(`https://character-service.dndbeyond.com/character/v5/character/${id}`, { signal: AbortSignal.timeout(10000), headers: { accept: 'application/json' } });
+      if (res.status === 403 || res.status === 401) return reply({ error: 'D&D Beyond says that character is private. On D&D Beyond open the character, then Manage, Character Settings, and set Character Privacy to Public. Then try again.' });
+      if (!res.ok) return reply({ error: `D&D Beyond didn’t send the character (error ${res.status}). Check the link, or try again later.` });
+      const text = await res.text();
+      if (text.length > 5_000_000) return reply({ error: 'That character is too big to bring in.' });
+      reply({ json: text });
+    } catch {
+      reply({ error: 'Couldn’t reach D&D Beyond. Try again in a minute.' });
+    }
+  });
 
   socket.on('char:cast', (data) => {
     const c = myCharacter(data);

@@ -95,3 +95,32 @@ test('explains what is missing when nothing is found', () => {
   assert.throws(() => importCharacter('hello there'), /Couldn't find any character details/);
   assert.throws(() => importCharacter('{"foo":1}'), /isn't a character/);
 });
+
+test('D&D Beyond: a public character JSON comes in with scores, skills, spells, HP, AC and coins', async () => {
+  const fs = await import('node:fs');
+  const { ddbCharacterId } = await import('../public/js/shared/sheetimport.js');
+  assert.equal(ddbCharacterId('https://www.dndbeyond.com/characters/12345678'), '12345678');
+  assert.equal(ddbCharacterId('dndbeyond.com/profile/someone/characters/987654/builder'), '987654');
+  assert.equal(ddbCharacterId('https://example.com/characters/1234'), null);
+  const r = importCharacter(fs.readFileSync(new URL('./fixtures/ddb-character.json', import.meta.url), 'utf8'));
+  assert.equal(r.source, 'D&D Beyond');
+  assert.equal(r.name, 'Brindle Ashfoot');
+  assert.equal(r.sheet.abilities.dex, 16);
+  assert.equal(r.sheet.abilities.cha, 9);
+  assert.equal(r.sheet.level, 3);
+  assert.equal(r.sheet.classKey, 'cleric');
+  assert.match(r.sheet.cls, /Cleric \(Life Domain\)/);
+  assert.deepEqual(r.sheet.saves.sort(), ['cha', 'wis']);
+  assert.equal(r.sheet.skills.sleight, 2);
+  assert.equal(r.sheet.skills.medicine, 1);
+  assert.deepEqual(r.sheet.spellList.sort(), ['Bless', 'Cure Wounds', 'Sacred Flame']);
+  assert.deepEqual(r.sheet.slots[0], { max: 4, used: 1 });
+  assert.equal(r.maxHp, 17 + 1 * 3);
+  assert.equal(r.hp, 15);
+  assert.equal(r.ac, 14 + 2 + 2);
+  assert.equal(r.speed, 25);
+  assert.equal(r.sheet.coins.gp, 41);
+  assert.equal(r.sheet.hitDiceUsed, 1);
+  assert.ok(!/Destroy Undead|Speed/.test(r.sheet.features));
+  assert.equal(r.attacks[0].name, 'Mace');
+});

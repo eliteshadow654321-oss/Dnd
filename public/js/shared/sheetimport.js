@@ -1,6 +1,7 @@
 // Bring a character in from elsewhere: an Emberhold export, a Foundry VTT (dnd5e) actor
 // export, or plain text pasted from any sheet. Returns token stats plus a full sheet.
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, abilityMod, profForLevel } from './sheet.js';
+import { CLASSES as BUILD_CLASSES, slotsFor } from './builder.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const CLASSES = ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard', 'Artificer'];
@@ -33,8 +34,9 @@ export function importCharacter(input) {
       throw new Error('That file looks like JSON but could not be read.');
     }
     if (data.emberhold) return fromEmberhold(data);
+    if (isDdb(data)) return fromDdb(data.data || data);
     if (data.system?.abilities || data.data?.abilities) return fromFoundry(data);
-    throw new Error("That JSON isn't a character Emberhold knows. Try an Emberhold or Foundry VTT export, or paste the sheet as text.");
+    throw new Error("That JSON isn't a character Emberhold knows. Try an Emberhold, D&D Beyond or Foundry VTT export, or paste the sheet as text.");
   }
   return fromText(raw);
 }
@@ -136,6 +138,117 @@ function fromFoundry(d) {
     attacks: attacks.length ? attacks : undefined,
     sheet: clean,
     source: 'Foundry VTT',
+    found: summary(clean, { attacks }),
+  };
+}
+
+// ---------------------------------------------------------------- D&D Beyond
+// The character JSON D&D Beyond's own sheet loads (for a character set to Public).
+const isDdb = (d) => { const c = d?.data || d; return Array.isArray(c?.stats) && Array.isArray(c?.classes) && 'baseHitPoints' in c; };
+/** "https://www.dndbeyond.com/characters/12345678" or "dndbeyond.com/profile/x/characters/12345678" -> "12345678" */
+export function ddbCharacterId(text) {
+  const m = /dndbeyond\.com\/(?:profile\/[^/\s]+\/)?characters\/(\d{3,12})/i.exec(String(text || ''));
+  return m ? m[1] : null;
+}
+const DDB_AB = { 1: 'str', 2: 'dex', 3: 'con', 4: 'int', 5: 'wis', 6: 'cha' };
+const DDB_SCORE = { 'strength-score': 'str', 'dexterity-score': 'dex', 'constitution-score': 'con', 'intelligence-score': 'int', 'wisdom-score': 'wis', 'charisma-score': 'cha' };
+const DDB_SAVE = { 'strength-saving-throws': 'str', 'dexterity-saving-throws': 'dex', 'constitution-saving-throws': 'con', 'intelligence-saving-throws': 'int', 'wisdom-saving-throws': 'wis', 'charisma-saving-throws': 'cha' };
+
+function fromDdb(c) {
+  const mods = Object.values(c.modifiers || {}).flat().filter((m) => m && typeof m === 'object');
+  const sheet = blankSheet();
+  // ability scores: base, plus bonuses from race, background, feats and items, unless overridden
+  for (const st of c.stats || []) if (DDB_AB[st.id]) sheet.abilities[DDB_AB[st.id]] = clampInt(st.value, 1, 30, 10);
+  for (const m of mods) if (m.type === 'bonus' && DDB_SCORE[m.subType]) sheet.abilities[DDB_SCORE[m.subType]] += Number(m.value) || 0;
+  for (const st of c.bonusStats || []) if (DDB_AB[st.id] && st.value) sheet.abilities[DDB_AB[st.id]] += Number(st.value) || 0;
+  for (const st of c.overrideStats || []) if (DDB_AB[st.id] && st.value) sheet.abilities[DDB_AB[st.id]] = Number(st.value);
+  for (const k of AB) sheet.abilities[k] = clampInt(sheet.abilities[k], 1, 30, 10);
+
+  const classes = (c.classes || []).filter((x) => x?.definition?.name);
+  const main = [...classes].sort((a, b) => (b.isStartingClass ? 1 : 0) - (a.isStartingClass ? 1 : 0) || b.level - a.level)[0];
+  sheet.level = clampInt(classes.reduce((n, x) => n + (Number(x.level) || 0), 0), 1, 20, 1);
+  sheet.cls = classes.map((x) => `${x.definition.name}${classes.length > 1 ? ` ${x.level}` : ''}${x.subclassDefinition?.name ? ` (${x.subclassDefinition.name})` : ''}`).join(' / ').slice(0, 40);
+  sheet.race = String(c.race?.fullName || c.race?.baseName || '').slice(0, 30);
+  const key = main?.definition.name.toLowerCase();
+  if (key && /^[a-z-]{1,30}$/.test(key)) sheet.classKey = key;
+  sheet.spellAbility = CASTER_ABILITY[key] || '';
+
+  for (const m of mods) {
+    if (m.type === 'proficiency' && DDB_SAVE[m.subType]) sheet.saves.push(DDB_SAVE[m.subType]);
+    const sk = SKILLS.find((x) => x.name.toLowerCase().replace(/\s+/g, '-') === m.subType);
+    if (sk && (m.type === 'proficiency' || m.type === 'expertise')) sheet.skills[sk.key] = Math.max(sheet.skills[sk.key] || 0, m.type === 'expertise' ? 2 : 1);
+  }
+  sheet.saves = [...new Set(sheet.saves)];
+
+  // spell list: class spells (prepared or always prepared) and spells from race, feats and items
+  const names = [];
+  for (const cs of c.classSpells || []) for (const sp of cs.spells || []) if (sp?.definition?.name && (sp.prepared || sp.alwaysPrepared || sp.definition.level === 0 || !('prepared' in sp))) names.push(sp.definition.name);
+  for (const list of Object.values(c.spells || {})) if (Array.isArray(list)) for (const sp of list) if (sp?.definition?.name) names.push(sp.definition.name);
+  sheet.spellList = [...new Set(names)];
+  const bc = BUILD_CLASSES.find((x) => x.key === key);
+  if (bc) sheet.slots = slotsFor(bc, sheet.level);
+  const pact = (c.pactMagic || []).find((p) => p.available || p.used);
+  for (const sl of [...(c.spellSlots || []), ...(pact ? [pact] : [])]) if (sl.level >= 1 && sl.level <= 9) {
+    const max = Math.max(sheet.slots[sl.level - 1].max, clampInt(sl.available, 0, 9, 0));
+    sheet.slots[sl.level - 1] = { max, used: Math.min(max, clampInt(sl.used, 0, 9, 0)) };
+  }
+
+  const inv = (c.inventory || []).filter((i) => i?.definition?.name);
+  sheet.inventory = inv.map((i) => (i.quantity > 1 ? `${i.definition.name} ×${i.quantity}` : i.definition.name)).join(', ').slice(0, 4000);
+  sheet.coins = { cp: c.currencies?.cp || 0, sp: c.currencies?.sp || 0, ep: c.currencies?.ep || 0, gp: c.currencies?.gp || 0, pp: c.currencies?.pp || 0 };
+  const feats = [
+    ...classes.flatMap((x) => (x.classFeatures || []).filter((f) => (f.definition?.requiredLevel || 1) <= x.level).map((f) => f.definition?.name)),
+    ...(c.race?.racialTraits || []).map((t) => t.definition?.name),
+    ...(c.feats || []).map((f) => f.definition?.name),
+  ].filter((n) => n && !/^(Ability Score (Increase|Improvement)|Proficiencies|Hit Points|Equipment|Core .* Traits|Languages|Size|Speed|Creature Type)$/i.test(n));
+  sheet.features = [...new Set(feats)].join('\n').slice(0, 4000);
+  sheet.notes = [c.notes?.backstory, c.notes?.personalityTraits].filter(Boolean).join('\n').replace(/<[^>]+>/g, ' ').slice(0, 1000);
+  sheet.hitDiceUsed = clampInt(classes.reduce((n, x) => n + (Number(x.hitDiceUsed) || 0), 0), 0, sheet.level, 0);
+  sheet.death = { s: clampInt(c.deathSaves?.successCount, 0, 3, 0), f: clampInt(c.deathSaves?.failCount, 0, 3, 0) };
+
+  // hit points: base + Con per level + bonuses, unless overridden
+  const con = abilityMod(sheet.abilities.con);
+  let hpPer = 0;
+  for (const m of mods) if (m.type === 'bonus' && m.subType === 'hit-points-per-level') hpPer += Number(m.value) || 0;
+  const maxHp = c.overrideHitPoints || (Number(c.baseHitPoints) || 0) + (Number(c.bonusHitPoints) || 0) + (con + hpPer) * sheet.level;
+  const hp = Math.max(0, maxHp - (Number(c.removedHitPoints) || 0));
+
+  // armor class from equipped armor and shield, else 10 + Dex
+  const dex = abilityMod(sheet.abilities.dex);
+  const worn = inv.filter((i) => i.equipped && i.definition.armorClass);
+  const armor = worn.find((i) => i.definition.armorTypeId && i.definition.armorTypeId !== 4);
+  const shield = worn.find((i) => i.definition.armorTypeId === 4);
+  let ac = 10 + dex;
+  if (armor) {
+    const t = armor.definition.armorTypeId; // 1 light, 2 medium, 3 heavy
+    ac = armor.definition.armorClass + (t === 1 ? dex : t === 2 ? Math.min(2, dex) : 0);
+  } else if (key === 'barbarian') ac = 10 + dex + con;
+  else if (key === 'monk') ac = 10 + dex + abilityMod(sheet.abilities.wis);
+  if (shield) ac += shield.definition.armorClass || 2;
+  for (const m of mods) if (m.type === 'bonus' && m.subType === 'armor-class') ac += Number(m.value) || 0;
+
+  const speed = Number(c.race?.weightSpeeds?.normal?.walk) || 30;
+  const prof = profForLevel(sheet.level);
+  const abm = Object.fromEntries(AB.map((k) => [k, abilityMod(sheet.abilities[k])]));
+  const attacks = inv.filter((i) => i.equipped && i.definition.filterType === 'Weapon' && i.definition.damage?.diceString).slice(0, 4).map((w) => {
+    const props = (w.definition.properties || []).map((p) => p.name);
+    const ranged = w.definition.attackType === 2 || /bow|crossbow|sling|dart/i.test(w.definition.name);
+    const ab = ranged ? 'dex' : props.includes('Finesse') && abm.dex > abm.str ? 'dex' : 'str';
+    const m = abm[ab];
+    const dice = w.definition.damage.diceString;
+    return { name: w.definition.name.slice(0, 30), bonus: m + prof, damage: m ? `${dice}${m > 0 ? '+' : ''}${m}` : dice, range: Math.max(1, Math.round((Number(w.definition.range) || (ranged ? 80 : 5)) / 5)) };
+  });
+  const clean = cleanSheet(sheet);
+  return {
+    name: typeof c.name === 'string' ? c.name.slice(0, 40) : undefined,
+    ac: clampInt(ac, 1, 50, undefined),
+    maxHp: clampInt(maxHp, 1, 9999, undefined),
+    hp: clampInt(hp, 0, 9999, undefined),
+    speed: clampInt(speed, 0, 120, undefined),
+    initMod: abm.dex,
+    attacks: attacks.length ? attacks : undefined,
+    sheet: clean,
+    source: 'D&D Beyond',
     found: summary(clean, { attacks }),
   };
 }

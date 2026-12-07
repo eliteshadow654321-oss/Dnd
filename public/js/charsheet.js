@@ -1,9 +1,9 @@
 // Character sheet: click any ability, save or skill to roll it. The math is done for you.
 import { store, canControl, on } from './store.js';
-import { send } from './net.js';
+import { send, request } from './net.js';
 import { $, $$, esc, modal } from './util.js';
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, derive, signed } from './shared/sheet.js';
-import { importCharacter, exportCharacter } from './shared/sheetimport.js';
+import { importCharacter, exportCharacter, ddbCharacterId } from './shared/sheetimport.js';
 import { openLevelUp } from './builder.js';
 import { SPELLS, spellByName, spellsFor, spellCounts } from './shared/spells.js';
 import { classOf, hitDieOf, hitDiceLeft } from './shared/play.js';
@@ -99,9 +99,9 @@ export async function openSheet(sceneId, token) {
       </div>` : ''}
       ${importing ? `<div class="sheet-import">
         <b>Bring in a character</b>
-        <p class="muted">Choose a file exported from Emberhold or Foundry VTT, or paste a character from anywhere as text (ability scores, class and level, AC, HP, skills).</p>
+        <p class="muted">Paste a D&amp;D Beyond character link (the character must be set to Public), choose a file exported from Emberhold or Foundry VTT, or paste a character from anywhere as text (ability scores, class and level, AC, HP, skills).</p>
         <div class="row"><input type="file" id="import-file" accept=".json,.txt,application/json,text/plain" /></div>
-        <textarea id="import-text" rows="6" placeholder="Thorin, level 5 Dwarf Fighter&#10;STR 16 DEX 12 CON 15 INT 10 WIS 13 CHA 8&#10;AC 18, HP 44, Speed 25&#10;Saving throws: Str, Con&#10;Skills: Athletics, Perception"></textarea>
+        <textarea id="import-text" rows="6" placeholder="https://www.dndbeyond.com/characters/12345678&#10;&#10;or&#10;&#10;Thorin, level 5 Dwarf Fighter&#10;STR 16 DEX 12 CON 15 INT 10 WIS 13 CHA 8&#10;AC 18, HP 44, Speed 25&#10;Saving throws: Str, Con&#10;Skills: Athletics, Perception"></textarea>
         ${importMsg ? `<div class="import-msg">${importMsg}</div>` : ''}
         <div class="row"><button type="button" class="btn" data-act="import-cancel">Cancel</button><button type="button" class="btn primary" data-act="import-go">Import</button></div>
       </div>` : importMsg ? `<div class="import-msg good">${importMsg}</div>` : ''}
@@ -195,7 +195,7 @@ export async function openSheet(sceneId, token) {
         readForm(form);
         rerender();
       });
-      form.addEventListener('click', (e) => {
+      form.addEventListener('click', async (e) => {
         const b = e.target.closest('button[type=button]');
         if (!b) return;
         if (b.dataset.adv !== undefined) {
@@ -271,10 +271,18 @@ export async function openSheet(sceneId, token) {
         if (b.dataset.act === 'import-go') {
           const textBox = form.querySelector('#import-text');
           try {
-            const r = importCharacter(textBox.value);
+            let input = textBox.value;
+            if (ddbCharacterId(input) && !input.trim().startsWith('{')) {
+              b.disabled = true;
+              b.textContent = 'Fetching from D&D Beyond…';
+              const got = await request('ddb:fetch', { url: input });
+              if (got?.error) throw new Error(got.error);
+              input = got.json;
+            }
+            const r = importCharacter(input);
             sheet = r.sheet;
             const patch = { sheet };
-            for (const k of ['name', 'ac', 'maxHp', 'hp', 'speed', 'attacks']) if (r[k] !== undefined && r[k] !== '') patch[k] = r[k];
+            for (const k of ['name', 'ac', 'maxHp', 'hp', 'speed', 'initMod', 'attacks']) if (r[k] !== undefined && r[k] !== '') patch[k] = r[k];
             Object.assign(token, patch);
             send('token:update', { sceneId, id: token.id, patch });
             importing = false;
