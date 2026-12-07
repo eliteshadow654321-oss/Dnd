@@ -1,0 +1,120 @@
+// Map data model shared by server, client and generators.
+// A map is a grid. Each cell has a terrain (floor) and a structure (wall/door).
+
+export const TERRAIN = [
+  { id: 0, key: 'void', name: 'Empty' },
+  { id: 1, key: 'stone', name: 'Stone floor' },
+  { id: 2, key: 'wood', name: 'Wood planks' },
+  { id: 3, key: 'grass', name: 'Grass' },
+  { id: 4, key: 'dirt', name: 'Dirt' },
+  { id: 5, key: 'water', name: 'Water' },
+  { id: 6, key: 'sand', name: 'Sand' },
+  { id: 7, key: 'lava', name: 'Lava' },
+  { id: 8, key: 'cobble', name: 'Cobblestone' },
+  { id: 9, key: 'snow', name: 'Snow' },
+  { id: 10, key: 'marble', name: 'Marble' },
+  { id: 11, key: 'deepwater', name: 'Deep water' },
+];
+
+export const WALL = { NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3 };
+
+export const PROPS = [
+  'tree', 'pine', 'bush', 'rock', 'boulder', 'chest', 'barrel', 'crate', 'table', 'chair',
+  'bed', 'bookshelf', 'pillar', 'statue', 'torch', 'campfire', 'altar', 'stairs', 'rubble', 'bones',
+];
+
+export const MIN_SIZE = 8;
+export const MAX_SIZE = 80;
+
+export function createMap(w = 30, h = 20, fill = 0) {
+  w = clampSize(w);
+  h = clampSize(h);
+  return {
+    w,
+    h,
+    floor: new Array(w * h).fill(fill),
+    walls: new Array(w * h).fill(0),
+    props: [],
+    bg: null,
+  };
+}
+
+export function clampSize(n) {
+  return Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Number(n) || 0)));
+}
+
+export const idx = (map, x, y) => y * map.w + x;
+export const inBounds = (map, x, y) => x >= 0 && y >= 0 && x < map.w && y < map.h;
+
+/** Put walls on every empty cell touching a floor cell. Returns changed indices. */
+export function autoWall(map) {
+  const changed = [];
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const i = idx(map, x, y);
+      if (map.floor[i] !== 0 || map.walls[i] !== 0) continue;
+      let touches = false;
+      for (let dy = -1; dy <= 1 && !touches; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if ((dx || dy) && inBounds(map, nx, ny) && map.floor[idx(map, nx, ny)] !== 0) {
+            touches = true;
+            break;
+          }
+        }
+      }
+      if (touches) {
+        map.walls[i] = 1;
+        changed.push(i);
+      }
+    }
+  }
+  return changed;
+}
+
+/** Resize keeping existing content anchored at the top-left. */
+export function resizeMap(map, w, h) {
+  const next = createMap(w, h);
+  for (let y = 0; y < Math.min(h, map.h); y++) {
+    for (let x = 0; x < Math.min(w, map.w); x++) {
+      next.floor[y * next.w + x] = map.floor[y * map.w + x];
+      next.walls[y * next.w + x] = map.walls[y * map.w + x];
+    }
+  }
+  next.props = map.props.filter((p) => p.x < next.w && p.y < next.h);
+  next.bg = map.bg;
+  return next;
+}
+
+/** Cells that block sight (used for fog/lighting later) */
+export function blocksSight(map, i) {
+  return map.walls[i] === 1 || map.walls[i] === 2;
+}
+
+export function validateMap(m) {
+  if (!m || typeof m !== 'object') return null;
+  const w = clampSize(m.w);
+  const h = clampSize(m.h);
+  const n = w * h;
+  const okArr = (a, max) => Array.isArray(a) && a.length === n && a.every((v) => Number.isInteger(v) && v >= 0 && v <= max);
+  if (!okArr(m.floor, TERRAIN.length - 1) || !okArr(m.walls, 3)) return null;
+  const props = Array.isArray(m.props) ? m.props.map(validateProp).filter(Boolean).slice(0, 2000) : [];
+  const bg = typeof m.bg === 'string' && m.bg.startsWith('/uploads/') ? m.bg : null;
+  return { w, h, floor: m.floor.slice(), walls: m.walls.slice(), props, bg };
+}
+
+export function validateProp(p) {
+  if (!p || !PROPS.includes(p.type)) return null;
+  const x = Number(p.x);
+  const y = Number(p.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return {
+    id: typeof p.id === 'string' ? p.id.slice(0, 40) : Math.random().toString(36).slice(2, 10),
+    type: p.type,
+    x,
+    y,
+    rot: Number.isFinite(Number(p.rot)) ? Number(p.rot) % 360 : 0,
+    scale: Math.max(0.5, Math.min(3, Number(p.scale) || 1)),
+  };
+}

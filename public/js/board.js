@@ -1,0 +1,853 @@
+// The battle map: drawing, camera, and every click/drag on the table.
+import { store, emit, on, currentScene, canControl } from './store.js';
+import { send } from './net.js';
+import { terrainTile, terrainColor, wallTexture, PROP_ART, cellHash } from './textures.js';
+import { autoWall, idx, inBounds, WALL } from './shared/map.js';
+
+const FEET_PER_CELL = 5;
+// which ground types blend into which: higher spills over lower
+const BLEND = { 11: 0, 5: 1, 7: 1, 6: 2, 4: 3, 3: 5, 9: 6 };
+const images = new Map();
+function image(url) {
+  if (!url) return null;
+  let img = images.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    images.set(url, img);
+  }
+  return img.complete && img.naturalWidth ? img : null;
+}
+
+export function createBoard(canvas) {
+  const ctx = canvas.getContext('2d');
+  const cam = { x: 0, y: 0, z: 56 };
+  let dpr = window.devicePixelRatio || 1;
+  let W = 0;
+  let H = 0;
+  const pointer = { sx: 0, sy: 0, wx: 0, wy: 0, inside: false };
+  let drag = null; // current gesture
+  let spaceDown = false;
+  const pings = [];
+  const display = new Map(); // token id -> {x,y} for smooth movement
+  const undoStack = [];
+  let showGrid = true;
+
+  // ---------------------------------------------------------------- camera
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    dpr = window.devicePixelRatio || 1;
+    W = r.width;
+    H = r.height;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+  }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  const toWorld = (sx, sy) => ({ x: sx / cam.z + cam.x, y: sy / cam.z + cam.y });
+
+  function fit() {
+    resize();
+    const s = currentScene();
+    if (!s || !W) return;
+    cam.z = Math.max(14, Math.min(90, Math.min(W / (s.map.w + 2), H / (s.map.h + 2))));
+    cam.x = s.map.w / 2 - W / cam.z / 2;
+    cam.y = s.map.h / 2 - H / cam.z / 2;
+  }
+
+  function centerOn(x, y) {
+    cam.x = x - W / cam.z / 2;
+    cam.y = y - H / cam.z / 2;
+  }
+
+  function zoomAt(sx, sy, factor) {
+    const before = toWorld(sx, sy);
+    cam.z = Math.max(10, Math.min(200, cam.z * factor));
+    cam.x = before.x - sx / cam.z;
+    cam.y = before.y - sy / cam.z;
+  }
+
+  // ---------------------------------------------------------------- render
+  function frame(t) {
+    requestAnimationFrame(frame);
+    const s = currentScene();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!s) return;
+    const map = s.map;
+    ctx.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, -cam.x * cam.z * dpr, -cam.y * cam.z * dpr);
+    const x0 = Math.max(0, Math.floor(cam.x));
+    const y0 = Math.max(0, Math.floor(cam.y));
+    const x1 = Math.min(map.w - 1, Math.floor(cam.x + W / cam.z));
+    const y1 = Math.min(map.h - 1, Math.floor(cam.y + H / cam.z));
+
+    // board edge glow
+    ctx.fillStyle = '#05060a';
+    ctx.fillRect(-0.15, -0.15, map.w + 0.3, map.h + 0.3);
+
+    const bg = image(map.bg);
+    if (bg) ctx.drawImage(bg, 0, 0, map.w, map.h);
+
+    // floors
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * map.w + x;
+        const f = map.floor[i];
+        if (f === 0 && bg) continue;
+        if (map.walls[i] === WALL.WALL) continue;
+        ctx.drawImage(terrainTile(f, x, y), x, y, 1.01, 1.01);
+        if (f === 5 || f === 11) {
+          const a = 0.05 + 0.05 * Math.sin(t / 700 + x * 0.9 + y * 0.6);
+          ctx.fillStyle = `rgba(200,235,255,${a})`;
+          ctx.fillRect(x, y, 1, 1);
+        } else if (f === 7) {
+          const a = 0.1 + 0.1 * Math.sin(t / 500 + x * 1.3 + y * 0.7);
+          ctx.fillStyle = `rgba(255,200,80,${a})`;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+
+    // soft natural edges between outdoor ground types (grass spills onto dirt, sand onto water…)
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * map.w + x;
+        const pc = BLEND[map.floor[i]];
+        if (pc === undefined || map.walls[i] === WALL.WALL) continue;
+        for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
+          if (!inBounds(map, x + dx, y + dy)) continue;
+          const nf = map.floor[idx(map, x + dx, y + dy)];
+          const pn = BLEND[nf];
+          if (pn === undefined || pn <= pc) continue;
+          edge(x, y, dx, dy, terrainColor(nf));
+        }
+      }
+
+    // soft shadows cast by walls onto floors
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * map.w + x;
+        if (map.walls[i] === WALL.WALL || (map.floor[i] === 0 && !bg)) continue;
+        const wallAt = (dx, dy) => inBounds(map, x + dx, y + dy) && map.walls[idx(map, x + dx, y + dy)] === WALL.WALL;
+        if (wallAt(0, -1)) shade(x, y, 0, 1);
+        if (wallAt(-1, 0)) shade(x, y, 1, 0);
+        if (wallAt(1, 0)) shade(x + 1, y, -1, 0);
+        if (wallAt(0, 1)) shade(x, y + 1, 0, -1);
+      }
+
+    // walls & doors
+    const wt = wallTexture();
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * map.w + x;
+        const w = map.walls[i];
+        if (w === WALL.WALL) {
+          ctx.drawImage(wt, x, y, 1.01, 1.01);
+          const open = (dx, dy) => inBounds(map, x + dx, y + dy) && map.walls[idx(map, x + dx, y + dy)] !== WALL.WALL;
+          ctx.fillStyle = 'rgba(255,255,255,0.10)';
+          if (open(0, 1)) ctx.fillRect(x, y + 0.92, 1, 0.08);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          if (open(0, -1)) ctx.fillRect(x, y, 1, 0.06);
+        } else if (w === WALL.DOOR || w === WALL.DOOR_OPEN) {
+          drawDoor(map, x, y, w === WALL.DOOR_OPEN);
+        }
+      }
+
+    if (showGrid) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1 / cam.z;
+      ctx.beginPath();
+      for (let x = x0; x <= x1 + 1; x++) {
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x, y1 + 1);
+      }
+      for (let y = y0; y <= y1 + 1; y++) {
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1 + 1, y);
+      }
+      ctx.stroke();
+    }
+
+    // props (ground clutter first, tall things last)
+    const order = ['rubble', 'bones', 'stairs', 'bush', 'rock', 'chair', 'table', 'bed', 'chest', 'barrel', 'crate', 'bookshelf', 'altar', 'statue', 'pillar', 'boulder', 'torch', 'campfire', 'pine', 'tree'];
+    const props = map.props
+      .filter((p) => p.x >= x0 - 3 && p.x <= x1 + 3 && p.y >= y0 - 3 && p.y <= y1 + 3)
+      .sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+    for (const p of props) {
+      ctx.save();
+      ctx.translate(p.x + 0.5, p.y + 0.5);
+      ctx.rotate(((p.rot || 0) * Math.PI) / 180);
+      ctx.scale(p.scale || 1, p.scale || 1);
+      PROP_ART[p.type]?.(ctx, Math.floor(cellHash(p.x, p.y) * 1e6), t);
+      ctx.restore();
+    }
+
+    drawTokens(s, t);
+    drawOverlays(map, t);
+
+    // gentle vignette for atmosphere
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.max(W, H) * 0.75);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.45)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function edge(x, y, dx, dy, color) {
+    const len = 0.38;
+    let g;
+    if (dx) {
+      const sx = dx < 0 ? x : x + 1;
+      g = ctx.createLinearGradient(sx, 0, sx - dx * len, 0);
+    } else {
+      const sy = dy < 0 ? y : y + 1;
+      g = ctx.createLinearGradient(0, sy, 0, sy - dy * len);
+    }
+    g.addColorStop(0, hexA(color, 0.9));
+    g.addColorStop(1, hexA(color, 0));
+    ctx.fillStyle = g;
+    if (dx) ctx.fillRect(dx < 0 ? x : x + 1 - len, y, len, 1);
+    else ctx.fillRect(x, dy < 0 ? y : y + 1 - len, 1, len);
+  }
+
+  function shade(x, y, dx, dy) {
+    const len = 0.35;
+    const g = dx
+      ? ctx.createLinearGradient(x, 0, x + dx * len, 0)
+      : ctx.createLinearGradient(0, y, 0, y + dy * len);
+    g.addColorStop(0, 'rgba(0,0,0,0.45)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    if (dx) ctx.fillRect(Math.min(x, x + dx * len), y, len, 1);
+    else ctx.fillRect(x, Math.min(y, y + dy * len), 1, len);
+  }
+
+  function drawDoor(map, x, y, open) {
+    const wallAt = (dx, dy) => inBounds(map, x + dx, y + dy) && map.walls[idx(map, x + dx, y + dy)] === WALL.WALL;
+    const horizontal = wallAt(-1, 0) || wallAt(1, 0); // the doorway runs left-right
+    ctx.save();
+    ctx.translate(x + 0.5, y + 0.5);
+    if (!horizontal) ctx.rotate(Math.PI / 2);
+    // frame
+    ctx.fillStyle = '#2e2a26';
+    ctx.fillRect(-0.5, -0.12, 0.1, 0.24);
+    ctx.fillRect(0.4, -0.12, 0.1, 0.24);
+    if (open) {
+      ctx.translate(-0.4, 0);
+      ctx.rotate(-Math.PI / 2.2);
+    }
+    ctx.fillStyle = '#7b4f2a';
+    ctx.fillRect(open ? 0 : -0.4, -0.08, 0.8, 0.16);
+    ctx.fillStyle = '#4f3118';
+    for (let k = 1; k < 4; k++) ctx.fillRect((open ? 0 : -0.4) + k * 0.2, -0.08, 0.02, 0.16);
+    ctx.fillStyle = '#d4a93a';
+    ctx.beginPath();
+    ctx.arc(open ? 0.68 : 0.28, 0, 0.035, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function tokenPos(tk) {
+    let d = display.get(tk.id);
+    if (!d) {
+      d = { x: tk.x, y: tk.y };
+      display.set(tk.id, d);
+    }
+    if (drag?.kind === 'token' && drag.id === tk.id) return d;
+    d.x += (tk.x - d.x) * 0.25;
+    d.y += (tk.y - d.y) * 0.25;
+    if (Math.abs(tk.x - d.x) < 0.001) d.x = tk.x;
+    if (Math.abs(tk.y - d.y) < 0.001) d.y = tk.y;
+    return d;
+  }
+
+  function drawTokens(s, t) {
+    const list = Object.values(s.tokens).sort((a, b) => (b.size || 1) - (a.size || 1));
+    const activeTurn = store.initiative.active ? store.initiative.entries[store.initiative.turn]?.tokenId : null;
+    for (const tk of list) {
+      const p = tokenPos(tk);
+      const size = tk.size || 1;
+      const r = size * 0.45;
+      const cx = p.x + size / 2;
+      const cy = p.y + size / 2;
+      ctx.save();
+      if (tk.hidden) ctx.globalAlpha = 0.45;
+      if (tk.id === activeTurn) {
+        const pulse = 0.5 + 0.5 * Math.sin(t / 300);
+        ctx.strokeStyle = `rgba(255,196,90,${0.4 + pulse * 0.5})`;
+        ctx.lineWidth = 0.08;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 0.12 + pulse * 0.04, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath();
+      ctx.arc(cx + 0.05, cy + 0.08, r, 0, Math.PI * 2);
+      ctx.fill();
+      // body
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = tk.color || '#888';
+      ctx.fill();
+      const img = image(tk.img);
+      if (img) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 0.05, 0, Math.PI * 2);
+        ctx.clip();
+        const ar = img.naturalWidth / img.naturalHeight;
+        const d = (r - 0.05) * 2;
+        const iw = ar >= 1 ? d * ar : d;
+        const ih = ar >= 1 ? d : d / ar;
+        ctx.drawImage(img, cx - iw / 2, cy - ih / 2, iw, ih);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = `600 ${0.36 * size}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(initials(tk.name), cx, cy + 0.02);
+      }
+      ctx.lineWidth = 0.06;
+      ctx.strokeStyle = store.selected === tk.id ? '#ffd27a' : 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      // health bar for things you control (GM sees all)
+      if (canControl(tk) && tk.maxHp > 0) {
+        const bw = size * 0.8;
+        const frac = Math.max(0, Math.min(1, tk.hp / tk.maxHp));
+        ctx.fillStyle = 'rgba(0,0,0,0.7)';
+        ctx.fillRect(cx - bw / 2, p.y + size - 0.1, bw, 0.1);
+        ctx.fillStyle = frac > 0.5 ? '#5fc77a' : frac > 0.25 ? '#e0b84a' : '#e05a4a';
+        ctx.fillRect(cx - bw / 2, p.y + size - 0.1, bw * frac, 0.1);
+      } else if (tk.maxHp > 0 && tk.hp <= tk.maxHp / 2) {
+        // everyone can see when something is bloodied
+        ctx.fillStyle = tk.hp <= 0 ? '#8a1c1c' : '#c0392b';
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.7, cy - r * 0.7, 0.09, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // condition pips
+      (tk.conditions || []).slice(0, 6).forEach((c, k) => {
+        ctx.fillStyle = conditionColor(c);
+        ctx.beginPath();
+        ctx.arc(cx - r + 0.1 + k * 0.16, cy - r + 0.05, 0.07, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.lineWidth = 0.02;
+        ctx.stroke();
+      });
+      if (tk.hp <= 0 && tk.maxHp > 0) {
+        ctx.strokeStyle = 'rgba(160,20,20,0.85)';
+        ctx.lineWidth = 0.08;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.6, cy - r * 0.6);
+        ctx.lineTo(cx + r * 0.6, cy + r * 0.6);
+        ctx.moveTo(cx + r * 0.6, cy - r * 0.6);
+        ctx.lineTo(cx - r * 0.6, cy + r * 0.6);
+        ctx.stroke();
+      }
+      // name label when hovered or selected
+      if (store.selected === tk.id || hoverToken === tk.id || cam.z > 70) {
+        label(tk.name, cx, p.y + size + 0.22);
+      }
+      ctx.restore();
+    }
+  }
+
+  function label(text, x, y, color = '#fff') {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const sx = (x - cam.x) * cam.z;
+    const sy = (y - cam.y) * cam.z;
+    ctx.font = '600 12px Inter, system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(12,14,20,0.82)';
+    ctx.beginPath();
+    ctx.roundRect(sx - w / 2, sy - 10, w, 20, 10);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, sx, sy + 0.5);
+    ctx.restore();
+  }
+
+  function drawOverlays(map, t) {
+    // build tool previews
+    if (store.isGM && pointer.inside && isBuildTool(store.tool) && !drag?.pan) {
+      const cx = Math.floor(pointer.wx);
+      const cy = Math.floor(pointer.wy);
+      ctx.strokeStyle = 'rgba(255,210,122,0.9)';
+      ctx.lineWidth = 2 / cam.z;
+      if (store.tool === 'room' && drag?.kind === 'room') {
+        const r = rectOf(drag.start, { x: cx, y: cy });
+        ctx.fillStyle = 'rgba(255,210,122,0.15)';
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        label(`${r.w} × ${r.h}  (${r.w * FEET_PER_CELL} × ${r.h * FEET_PER_CELL} ft)`, r.x + r.w / 2, r.y - 0.4, '#ffd27a');
+      } else {
+        const b = ['paint', 'erase', 'wall'].includes(store.tool) ? store.build.brush : 1;
+        const off = Math.floor((b - 1) / 2);
+        ctx.strokeRect(cx - off, cy - off, b, b);
+      }
+    }
+    // ruler
+    if (drag?.kind === 'ruler' || drag?.kind === 'token') {
+      const a = drag.kind === 'ruler' ? drag.start : drag.origin;
+      const b = drag.kind === 'ruler' ? drag.end : drag.snapped;
+      if (a && b && (a.x !== b.x || a.y !== b.y)) {
+        const half = drag.kind === 'token' ? drag.size / 2 : 0.5;
+        ctx.strokeStyle = 'rgba(255,210,122,0.95)';
+        ctx.setLineDash([0.15, 0.1]);
+        ctx.lineWidth = 0.06;
+        ctx.beginPath();
+        ctx.moveTo(a.x + half, a.y + half);
+        ctx.lineTo(b.x + half, b.y + half);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const cells = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        label(`${cells * FEET_PER_CELL} ft`, b.x + half, b.y + half - 0.75, '#ffd27a');
+      }
+    }
+    // pings
+    for (let k = pings.length - 1; k >= 0; k--) {
+      const p = pings[k];
+      const age = (t - (p.t0 ??= t)) / 1600;
+      if (age > 1) {
+        pings.splice(k, 1);
+        continue;
+      }
+      for (let ring = 0; ring < 3; ring++) {
+        const a = Math.max(0, age - ring * 0.15);
+        ctx.strokeStyle = hexA(p.color, (1 - a) * 0.9);
+        ctx.lineWidth = 0.08;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 0.2 + a * 1.6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (p.name && age < 0.8) label(p.name, p.x, p.y - 1.2, p.color);
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+  let hoverToken = null;
+  const isBuildTool = (t) => ['paint', 'wall', 'door', 'erase', 'fill', 'room', 'prop'].includes(t);
+
+  function tokenAt(wx, wy) {
+    const s = currentScene();
+    if (!s) return null;
+    const list = Object.values(s.tokens).sort((a, b) => (a.size || 1) - (b.size || 1));
+    for (const tk of list) {
+      const size = tk.size || 1;
+      const cx = tk.x + size / 2;
+      const cy = tk.y + size / 2;
+      if ((wx - cx) ** 2 + (wy - cy) ** 2 <= (size * 0.48) ** 2) return tk;
+    }
+    return null;
+  }
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    updatePointer(e);
+    const w = { x: pointer.wx, y: pointer.wy };
+    const cell = { x: Math.floor(w.x), y: Math.floor(w.y) };
+    if (e.button === 1 || e.button === 2 || spaceDown) {
+      drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y };
+      return;
+    }
+    const s = currentScene();
+    if (!s) return;
+    const tool = store.tool;
+    if (tool === 'ping') {
+      const ping = { x: w.x, y: w.y, color: store.players[store.playerId]?.color || '#ffd27a', name: '' };
+      pings.push(ping);
+      send('ping', { sceneId: s.id, x: w.x, y: w.y, focus: e.shiftKey });
+      return;
+    }
+    if (tool === 'ruler') {
+      drag = { kind: 'ruler', start: cell, end: cell };
+      return;
+    }
+    if (store.isGM && isBuildTool(tool)) {
+      startBuild(tool, cell, e);
+      return;
+    }
+    // select / move
+    const tk = tokenAt(w.x, w.y);
+    if (tk) {
+      select(tk.id);
+      if (canControl(tk)) {
+        const size = tk.size || 1;
+        drag = {
+          kind: 'token', id: tk.id, size, origin: { x: tk.x, y: tk.y }, snapped: { x: tk.x, y: tk.y },
+          grab: { x: w.x - tk.x, y: w.y - tk.y }, moved: false,
+        };
+      }
+      return;
+    }
+    drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, clickSelect: true };
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    updatePointer(e);
+    if (!drag) {
+      const tk = tokenAt(pointer.wx, pointer.wy);
+      hoverToken = tk?.id || null;
+      canvas.style.cursor = spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'grab' : 'pointer') : cursorFor(store.tool);
+      return;
+    }
+    if (drag.pan) {
+      const dx = e.clientX - drag.sx;
+      const dy = e.clientY - drag.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      cam.x = drag.cx - dx / cam.z;
+      cam.y = drag.cy - dy / cam.z;
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+    const cell = { x: Math.floor(pointer.wx), y: Math.floor(pointer.wy) };
+    if (drag.kind === 'ruler') drag.end = cell;
+    else if (drag.kind === 'token') {
+      const d = display.get(drag.id);
+      d.x = pointer.wx - drag.grab.x;
+      d.y = pointer.wy - drag.grab.y;
+      drag.snapped = { x: Math.round(d.x), y: Math.round(d.y) };
+      drag.moved = true;
+    } else if (drag.kind === 'brush') continueBuild(cell);
+  });
+
+  const endDrag = () => {
+    if (!drag) return;
+    const s = currentScene();
+    if (drag.kind === 'token' && s?.tokens[drag.id]) {
+      const tk = s.tokens[drag.id];
+      if (drag.moved && (drag.snapped.x !== tk.x || drag.snapped.y !== tk.y)) {
+        tk.x = drag.snapped.x;
+        tk.y = drag.snapped.y;
+        send('token:update', { sceneId: s.id, id: tk.id, patch: { x: tk.x, y: tk.y } });
+        emit('tokens');
+      }
+    } else if (drag.kind === 'brush' || drag.kind === 'room') finishBuild();
+    else if (drag.pan && drag.clickSelect && !drag.moved) select(null);
+    drag = null;
+    canvas.style.cursor = cursorFor(store.tool);
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('pointerleave', () => (pointer.inside = false));
+
+  canvas.addEventListener('dblclick', (e) => {
+    updatePointer(e);
+    const s = currentScene();
+    if (!s) return;
+    const x = Math.floor(pointer.wx);
+    const y = Math.floor(pointer.wy);
+    if (!inBounds(s.map, x, y)) return;
+    const i = idx(s.map, x, y);
+    if (s.map.walls[i] === WALL.DOOR || s.map.walls[i] === WALL.DOOR_OPEN) {
+      send('door:toggle', { sceneId: s.id, i });
+    }
+  });
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+    zoomAt(e.clientX - r.left, e.clientY - r.top, factor);
+  }, { passive: false });
+
+  function updatePointer(e) {
+    const r = canvas.getBoundingClientRect();
+    pointer.sx = e.clientX - r.left;
+    pointer.sy = e.clientY - r.top;
+    const w = toWorld(pointer.sx, pointer.sy);
+    pointer.wx = w.x;
+    pointer.wy = w.y;
+    pointer.inside = true;
+  }
+
+  function cursorFor(tool) {
+    if (tool === 'select') return 'default';
+    if (tool === 'ping') return 'cell';
+    return 'crosshair';
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (e.code === 'Space') {
+      spaceDown = true;
+      canvas.style.cursor = 'grab';
+      e.preventDefault();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      undo();
+      return;
+    }
+    const s = currentScene();
+    const tk = s?.tokens[store.selected];
+    if (tk && canControl(tk)) {
+      const moves = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+      if (moves[e.key]) {
+        e.preventDefault();
+        tk.x += moves[e.key][0];
+        tk.y += moves[e.key][1];
+        send('token:update', { sceneId: s.id, id: tk.id, patch: { x: tk.x, y: tk.y } });
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        send('token:remove', { sceneId: s.id, id: tk.id });
+        return;
+      }
+    }
+    if (e.key === 'Escape') select(null);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') spaceDown = false;
+  });
+
+  function select(id) {
+    if (store.selected === id) return;
+    store.selected = id;
+    emit('selection', id);
+  }
+
+  // ---------------------------------------------------------------- building
+  function rectOf(a, b) {
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return { x, y, w: Math.abs(a.x - b.x) + 1, h: Math.abs(a.y - b.y) + 1 };
+  }
+
+  function startBuild(tool, cell, e) {
+    const s = currentScene();
+    const map = s.map;
+    if (tool === 'room') {
+      drag = { kind: 'room', start: cell };
+      return;
+    }
+    if (tool === 'fill') {
+      if (!inBounds(map, cell.x, cell.y)) return;
+      const changes = [];
+      const target = map.floor[idx(map, cell.x, cell.y)];
+      const value = store.build.terrain;
+      if (target === value) return;
+      const seen = new Set();
+      const stack = [idx(map, cell.x, cell.y)];
+      while (stack.length && seen.size < 10000) {
+        const i = stack.pop();
+        if (seen.has(i)) continue;
+        seen.add(i);
+        if (map.floor[i] !== target || map.walls[i] === WALL.WALL) continue;
+        changes.push([i, 'f', value]);
+        const x = i % map.w;
+        const y = Math.floor(i / map.w);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (inBounds(map, x + dx, y + dy)) stack.push(idx(map, x + dx, y + dy));
+      }
+      commitChanges(changes);
+      return;
+    }
+    if (tool === 'door') {
+      if (!inBounds(map, cell.x, cell.y)) return;
+      const i = idx(map, cell.x, cell.y);
+      const isDoor = map.walls[i] === WALL.DOOR || map.walls[i] === WALL.DOOR_OPEN;
+      const changes = [[i, 'w', isDoor ? WALL.WALL : WALL.DOOR]];
+      if (!isDoor && map.floor[i] === 0) changes.push([i, 'f', nearbyFloor(map, cell.x, cell.y)]);
+      commitChanges(changes);
+      return;
+    }
+    if (tool === 'prop') {
+      if (!inBounds(map, cell.x, cell.y)) return;
+      const prop = { type: store.build.prop, x: cell.x, y: cell.y, rot: e.shiftKey ? 90 : 0, scale: store.build.propScale || 1 };
+      send('prop:add', { sceneId: s.id, prop });
+      undoStack.push({ kind: 'prop-add', sceneId: s.id, at: { x: cell.x, y: cell.y, type: prop.type } });
+      return;
+    }
+    drag = { kind: 'brush', pending: [], stroke: new Map(), removedProps: [] };
+    continueBuild(cell);
+  }
+
+  function nearbyFloor(map, x, y) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (inBounds(map, x + dx, y + dy)) {
+        const f = map.floor[idx(map, x + dx, y + dy)];
+        if (f) return f;
+      }
+    }
+    return 1;
+  }
+
+  function continueBuild(cell) {
+    const s = currentScene();
+    const map = s.map;
+    const b = store.build.brush;
+    const off = Math.floor((b - 1) / 2);
+    const changes = [];
+    for (let y = cell.y - off; y < cell.y - off + b; y++)
+      for (let x = cell.x - off; x < cell.x - off + b; x++) {
+        if (!inBounds(map, x, y)) continue;
+        const i = idx(map, x, y);
+        if (store.tool === 'paint') {
+          changes.push([i, 'f', store.build.terrain]);
+          if (map.walls[i] === WALL.WALL) changes.push([i, 'w', 0]);
+        } else if (store.tool === 'wall') {
+          changes.push([i, 'w', WALL.WALL]);
+        } else if (store.tool === 'erase') {
+          if (map.walls[i]) changes.push([i, 'w', 0]);
+          else if (map.floor[i]) changes.push([i, 'f', 0]);
+          const gone = map.props.filter((p) => Math.floor(p.x) === x && Math.floor(p.y) === y);
+          if (gone.length) {
+            map.props = map.props.filter((p) => !gone.includes(p));
+            drag.removedProps.push(...gone);
+            send('prop:remove', { sceneId: s.id, ids: gone.map((p) => p.id) });
+          }
+        }
+      }
+    applyLocal(changes, drag.stroke);
+    drag.pending.push(...changes);
+  }
+
+  function applyLocal(changes, stroke) {
+    const map = currentScene().map;
+    const applied = [];
+    for (const [i, layer, v] of changes) {
+      const arr = layer === 'f' ? map.floor : map.walls;
+      if (arr[i] === v) continue;
+      const key = `${i}${layer}`;
+      if (stroke && !stroke.has(key)) stroke.set(key, [i, layer, arr[i]]);
+      arr[i] = v;
+      applied.push([i, layer, v]);
+    }
+    return applied;
+  }
+
+  function finishBuild() {
+    const s = currentScene();
+    const map = s.map;
+    if (drag.kind === 'room') {
+      const end = { x: Math.floor(pointer.wx), y: Math.floor(pointer.wy) };
+      const r = rectOf(drag.start, end);
+      const changes = [];
+      for (let y = r.y; y < r.y + r.h; y++)
+        for (let x = r.x; x < r.x + r.w; x++) {
+          if (!inBounds(map, x, y)) continue;
+          changes.push([idx(map, x, y), 'f', store.build.terrain]);
+          changes.push([idx(map, x, y), 'w', 0]);
+        }
+      commitChanges(changes, true);
+      return;
+    }
+    const stroke = drag.stroke;
+    if (store.build.autoWall && store.tool === 'paint') {
+      for (const i of autoWall(map)) {
+        stroke.set(`${i}w`, stroke.get(`${i}w`) || [i, 'w', 0]);
+        drag.pending.push([i, 'w', WALL.WALL]);
+      }
+    }
+    if (drag.pending.length) send('map:paint', { sceneId: s.id, changes: dedupe(drag.pending, map) });
+    if (stroke.size || drag.removedProps.length) {
+      undoStack.push({ kind: 'paint', sceneId: s.id, before: [...stroke.values()], props: drag.removedProps });
+    }
+  }
+
+  function dedupe(changes, map) {
+    const last = new Map();
+    for (const c of changes) last.set(`${c[0]}${c[1]}`, c);
+    return [...last.values()].map(([i, l]) => [i, l, l === 'f' ? map.floor[i] : map.walls[i]]);
+  }
+
+  function commitChanges(changes, withWalls = false) {
+    const s = currentScene();
+    const stroke = new Map();
+    applyLocal(changes, stroke);
+    const all = [...changes];
+    if (withWalls && store.build.autoWall !== false) {
+      for (const i of autoWall(s.map)) {
+        if (!stroke.has(`${i}w`)) stroke.set(`${i}w`, [i, 'w', 0]);
+        all.push([i, 'w', WALL.WALL]);
+      }
+    }
+    if (!stroke.size) return;
+    send('map:paint', { sceneId: s.id, changes: dedupe(all, s.map) });
+    undoStack.push({ kind: 'paint', sceneId: s.id, before: [...stroke.values()], props: [] });
+  }
+
+  function undo() {
+    if (!store.isGM) return;
+    const step = undoStack.pop();
+    if (!step) {
+      emit('toast', { text: 'Nothing to undo' });
+      return;
+    }
+    const s = store.scenes[step.sceneId];
+    if (!s) return;
+    if (step.kind === 'paint') {
+      for (const [i, layer, v] of step.before) (layer === 'f' ? s.map.floor : s.map.walls)[i] = v;
+      send('map:paint', { sceneId: s.id, changes: step.before });
+      for (const p of step.props) send('prop:add', { sceneId: s.id, prop: p });
+    } else if (step.kind === 'prop-add') {
+      const p = [...s.map.props].reverse().find((q) => q.x === step.at.x && q.y === step.at.y && q.type === step.at.type);
+      if (p) send('prop:remove', { sceneId: s.id, ids: [p.id] });
+    } else if (step.kind === 'replace') {
+      send('map:replace', { sceneId: s.id, map: step.map });
+    }
+    emit('toast', { text: 'Undone' });
+  }
+
+  on('map:before-replace', ({ sceneId, map }) => {
+    undoStack.push({ kind: 'replace', sceneId, map: structuredClone(map) });
+  });
+
+  requestAnimationFrame(frame);
+
+  return {
+    fit,
+    centerOn,
+    undo,
+    addPing(p) {
+      pings.push(p);
+      if (p.focus) centerOn(p.x, p.y);
+    },
+    toggleGrid() {
+      showGrid = !showGrid;
+      return showGrid;
+    },
+    viewCenter() {
+      return toWorld(W / 2, H / 2);
+    },
+    zoom(f) {
+      zoomAt(W / 2, H / 2, f);
+    },
+    forgetToken(id) {
+      display.delete(id);
+    },
+  };
+}
+
+function initials(name = '') {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+const COND_COLORS = {
+  blinded: '#555', charmed: '#e07ac2', deafened: '#8a8a8a', frightened: '#9b59b6', grappled: '#b9770e',
+  incapacitated: '#7f8c8d', invisible: '#d6eaf8', paralyzed: '#f1c40f', petrified: '#95a5a6', poisoned: '#27ae60',
+  prone: '#a0522d', restrained: '#d35400', stunned: '#f39c12', unconscious: '#2c3e50', concentrating: '#3498db', exhausted: '#6e2c00',
+};
+export function conditionColor(c) {
+  return COND_COLORS[c] || '#bbb';
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}

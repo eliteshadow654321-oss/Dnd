@@ -1,0 +1,126 @@
+// Floating card for the selected token: HP, AC, conditions, quick actions.
+import { store, on, currentScene, canControl, emit } from './store.js';
+import { send } from './net.js';
+import { $, esc, initials, modal } from './util.js';
+import { conditionColor } from './board.js';
+import { tokenForm } from './sidebar.js';
+
+const CONDITIONS = [
+  'blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible', 'paralyzed',
+  'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious', 'concentrating', 'exhausted',
+];
+
+let showAll = false;
+
+export function initTokenCard() {
+  on('selection', () => {
+    showAll = false;
+    render();
+  });
+  on('tokens', render);
+  on('scene-view', render);
+  on('players', render);
+}
+
+function render() {
+  const card = $('#token-card');
+  const s = currentScene();
+  const t = s?.tokens[store.selected];
+  card.hidden = !t;
+  if (!t) return;
+  const mine = canControl(t);
+  const frac = t.maxHp > 0 ? Math.max(0, Math.min(1, t.hp / t.maxHp)) : 1;
+  const barColor = frac > 0.5 ? 'var(--good)' : frac > 0.25 ? '#e0b84a' : 'var(--danger)';
+  const owner = store.players[t.owner];
+  const portrait = t.img
+    ? `<div class="tc-portrait" style="background-image:url('${esc(t.img)}');background-color:${t.color}"></div>`
+    : `<div class="tc-portrait" style="background:${t.color}">${esc(initials(t.name))}</div>`;
+  card.innerHTML = `
+    <div class="tc-head">
+      ${portrait}
+      <div style="flex:1;min-width:0">
+        <div class="tc-name">${esc(t.name)}</div>
+        <div class="tc-sub">${owner ? `Played by ${esc(owner.name)}` : t.kind === 'pc' ? 'Player character' : t.kind === 'npc' ? 'NPC' : 'Creature'}${t.hidden ? ' · hidden from players' : ''}</div>
+      </div>
+      ${mine ? `<div class="ac" title="Armor Class">${t.ac}<small>AC</small></div>` : ''}
+      <button class="btn small ghost" data-act="close" title="Close">✕</button>
+    </div>
+    ${mine ? `
+    <div class="tc-stats">
+      <div class="hp">
+        <div class="hp-bar"><i style="width:${frac * 100}%;background:${barColor}"></i></div>
+        <div class="hp-text"><b>${t.hp}</b> / ${t.maxHp} HP${t.tempHp ? ` · +${t.tempHp} temp` : ''}</div>
+      </div>
+      <div class="hp-adjust">
+        <input type="number" id="hp-amt" placeholder="Amt" min="0" />
+        <button class="btn small danger" data-act="dmg">Damage</button>
+        <button class="btn small" data-act="heal" style="color:#9fe6b2">Heal</button>
+      </div>
+    </div>` : ''}
+    <div class="conds">${(mine && showAll ? CONDITIONS : t.conditions || []).map((c) => {
+      const on = (t.conditions || []).includes(c);
+      return `<button class="cond ${on ? 'on' : ''}" data-cond="${c}" style="${on ? `background:${conditionColor(c)};${['invisible', 'paralyzed', 'stunned'].includes(c) ? '' : 'color:#fff'}` : ''}" ${mine ? '' : 'disabled'}>${c}</button>`;
+    }).join('')}${mine ? `<button class="cond-toggle" data-act="conds">${showAll ? 'Done' : '＋ Condition'}</button>` : ''}</div>
+    ${mine ? `<div class="tc-actions">
+      <button class="btn small" data-act="init">🎲 Roll initiative</button>
+      <button class="btn small" data-act="edit">Edit</button>
+      ${store.isGM ? `<button class="btn small" data-act="hide">${t.hidden ? '👁 Reveal to players' : '🙈 Hide from players'}</button>` : ''}
+      <button class="btn small danger" data-act="delete">Remove</button>
+    </div>` : ''}`;
+  card.onclick = (e) => onClick(e, s, t);
+  card.querySelector('#hp-amt')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') card.querySelector('[data-act=dmg]').click();
+  });
+}
+
+async function onClick(e, s, t) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const patch = (p) => send('token:update', { sceneId: s.id, id: t.id, patch: p });
+  if (b.dataset.cond) {
+    const set = new Set(t.conditions || []);
+    set.has(b.dataset.cond) ? set.delete(b.dataset.cond) : set.add(b.dataset.cond);
+    patch({ conditions: [...set] });
+    return;
+  }
+  const amt = Math.abs(Number($('#hp-amt')?.value) || 0);
+  switch (b.dataset.act) {
+    case 'conds':
+      showAll = !showAll;
+      render();
+      break;
+    case 'close':
+      store.selected = null;
+      emit('selection', null);
+      break;
+    case 'dmg': {
+      if (!amt) return $('#hp-amt').focus();
+      let temp = t.tempHp || 0;
+      const fromTemp = Math.min(temp, amt);
+      temp -= fromTemp;
+      patch({ hp: Math.max(t.maxHp ? -t.maxHp : -999, t.hp - (amt - fromTemp)), tempHp: temp });
+      if (t.conditions?.includes('concentrating')) emit('toast', { text: `${t.name} is concentrating: Con save DC ${Math.max(10, Math.floor(amt / 2))}` });
+      break;
+    }
+    case 'heal':
+      if (!amt) return $('#hp-amt').focus();
+      patch({ hp: Math.min(t.maxHp || 9999, Math.max(0, t.hp) + amt) });
+      break;
+    case 'init':
+      send('initiative:roll', { tokenIds: [t.id] });
+      break;
+    case 'edit':
+      tokenForm(t);
+      break;
+    case 'hide':
+      patch({ hidden: !t.hidden });
+      break;
+    case 'delete': {
+      const f = await modal(`<h2>Remove ${esc(t.name)}?</h2><p class="muted">The token will be taken off the map.</p>
+        <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn danger">Remove</button></div>`);
+      if (f) send('token:remove', { sceneId: s.id, id: t.id });
+      break;
+    }
+    default:
+  }
+}

@@ -1,0 +1,451 @@
+// Right-hand sidebar: chat & dice, tokens, turn order, scenes.
+import { store, on, emit, currentScene, canControl } from './store.js';
+import { send, uploadImage } from './net.js';
+import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
+import { GENERATORS } from './shared/generator.js';
+
+let board;
+
+export function initSidebar(b) {
+  board = b;
+  // tabs
+  $$('.tabs .tab').forEach((t) =>
+    t.addEventListener('click', () => {
+      $$('.tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+      $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== t.dataset.tab));
+    }),
+  );
+  initDice();
+  on('state', () => {
+    renderChat();
+    renderParty();
+    renderTurns();
+    renderScenes();
+  });
+  on('tokens', () => {
+    renderParty();
+    renderTurns();
+  });
+  on('players', renderParty);
+  on('selection', renderPartySelection);
+  on('initiative', renderTurns);
+  on('scenes', () => {
+    renderScenes();
+    renderParty();
+  });
+  on('scene-view', () => {
+    renderScenes();
+    renderParty();
+  });
+}
+
+// ---------------------------------------------------------------- chat & dice
+const DICE = [4, 6, 8, 10, 12, 20, 100];
+const DIE_SHAPES = {
+  4: 'M12 3l9 16H3z',
+  6: 'M5 5h14v14H5z',
+  8: 'M12 2l9 10-9 10-9-10z',
+  10: 'M12 2l9 8-3 10H6L3 10z',
+  12: 'M12 2l9 6v8l-9 6-9-6V8z',
+  20: 'M12 2l9 5v10l-9 5-9-5V7zM12 2v6M3 7l9 1 9-1M12 8l-5 9h10z',
+  100: 'M8 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12M16 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12',
+};
+let adv = '';
+
+function initDice() {
+  $('#dice-buttons').innerHTML = DICE.map(
+    (d) => `<button class="die" data-die="${d}" title="Roll a d${d}"><svg viewBox="0 0 24 24"><path d="${DIE_SHAPES[d]}"/></svg>d${d}</button>`,
+  ).join('');
+  $('#dice-buttons').addEventListener('click', (e) => {
+    const d = e.target.closest('[data-die]')?.dataset.die;
+    if (!d) return;
+    const mod = Number($('#dice-mod').value) || 0;
+    const modStr = mod ? (mod > 0 ? `+${mod}` : `${mod}`) : '';
+    let expr = `1d${d}${modStr}`;
+    if (d === '20' && adv) expr = `2d20${adv === 'adv' ? 'kh1' : 'kl1'}${modStr}`;
+    send('roll', { expr, secret: $('#dice-secret').checked, label: d === '20' && adv ? (adv === 'adv' ? 'Advantage' : 'Disadvantage') : '' });
+  });
+  $('#adv-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-adv]');
+    if (!b) return;
+    adv = b.dataset.adv;
+    $$('#adv-seg button').forEach((x) => x.classList.toggle('on', x === b));
+  });
+  $('#chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const m = text.match(/^\/(r|roll|gr|gmroll)\s+(.+)$/i);
+    if (m) {
+      const [expr, ...label] = m[2].split(/\s+#\s*|\s+for\s+/i);
+      send('roll', { expr, label: label.join(' '), secret: /^g/i.test(m[1]) });
+    } else if (/^\/(help|\?)$/i.test(text)) {
+      renderChatMessage({ from: 'system', name: 'Table', ts: Date.now(), text: 'Rolls: /r 1d20+5 · /r 2d20kh1 (advantage) · /r 4d6dl1 (drop lowest) · /gr 1d20 (secret to GM) · add "for Attack" to label it.' }, true);
+    } else {
+      send('chat', { text });
+    }
+    input.value = '';
+  });
+}
+
+function renderChat() {
+  $('#chat-log').innerHTML = '';
+  for (const m of store.chat) renderChatMessage(m, false);
+  if (!store.chat.length) {
+    renderChatMessage({ from: 'system', name: 'Table', ts: Date.now(), text: 'Welcome! Click a die below to roll, or type /help for roll commands.' }, false);
+  }
+}
+
+export function renderChatMessage(m, fresh) {
+  const log = $('#chat-log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const div = document.createElement('div');
+  if (m.from === 'system') {
+    div.className = 'msg system';
+    div.textContent = m.text;
+  } else {
+    div.className = 'msg';
+    const head = `<span class="who" style="color:${m.color || 'var(--text)'}">${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span>${m.gmOnly ? '<span class="secret-tag">secret</span>' : ''}`;
+    if (m.roll) div.innerHTML = head + rollHtml(m.roll, m.label);
+    else div.innerHTML = `${head}<div>${esc(m.text)}</div>`;
+  }
+  log.append(div);
+  if (atBottom || fresh) log.scrollTop = log.scrollHeight;
+  if (fresh && m.roll?.crit) {
+    const f = document.createElement('div');
+    f.className = `crit-flash ${m.roll.crit === 'fail' ? 'fail' : ''}`;
+    document.body.append(f);
+    setTimeout(() => f.remove(), 1000);
+  }
+}
+
+function rollHtml(r, label) {
+  const parts = r.detail.map((d, k) => {
+    const sign = d.sign < 0 ? ' − ' : k ? ' + ' : '';
+    if (d.kind === 'flat') return sign + d.value;
+    const dice = d.rolls
+      .map((x) => {
+        const cls = x.value === d.sides ? 'max' : x.value === 1 ? 'min' : '';
+        const v = `<span class="${cls}">${x.value}</span>`;
+        return x.kept ? v : `<s>${x.value}</s>`;
+      })
+      .join(', ');
+    return `${sign}[${dice}]`;
+  });
+  const crit = r.crit === 'success' ? '<span class="crit-tag" style="color:var(--ember-2)">Natural 20!</span>' : r.crit === 'fail' ? '<span class="crit-tag" style="color:#ff8a7a">Natural 1</span>' : '';
+  return `<div class="roll ${r.crit ? `crit-${r.crit}` : ''}">
+    <span class="label">${label ? `<b>${esc(label)}</b> · ` : ''}<span class="expr">${esc(r.expression)}</span></span>
+    <span class="breakdown">${parts.join('')}</span>${crit}
+    <span class="total">${r.total}</span></div>`;
+}
+
+// ---------------------------------------------------------------- tokens
+const COLORS = ['#c0392b', '#d35400', '#d4a017', '#27ae60', '#16a085', '#2980b9', '#8e44ad', '#7f8c8d', '#2c3e50', '#e07ac2'];
+export const MONSTERS = [
+  { name: 'Goblin', hp: 7, ac: 15, initMod: 2, color: '#5c8a3a' },
+  { name: 'Kobold', hp: 5, ac: 12, initMod: 2, color: '#a8642a' },
+  { name: 'Bandit', hp: 11, ac: 12, initMod: 1, color: '#7f6a4f' },
+  { name: 'Guard', hp: 11, ac: 16, initMod: 1, color: '#4a6a8a' },
+  { name: 'Skeleton', hp: 13, ac: 13, initMod: 2, color: '#c8c2b0' },
+  { name: 'Zombie', hp: 22, ac: 8, initMod: -2, color: '#6b7a4a' },
+  { name: 'Wolf', hp: 11, ac: 13, initMod: 2, color: '#6d6d72' },
+  { name: 'Orc', hp: 15, ac: 13, initMod: 1, color: '#4f6b3a' },
+  { name: 'Giant Spider', hp: 26, ac: 14, initMod: 3, color: '#3a2a3a', size: 2 },
+  { name: 'Ogre', hp: 59, ac: 11, initMod: -1, color: '#8a6a3a', size: 2 },
+  { name: 'Owlbear', hp: 59, ac: 13, initMod: 1, color: '#7a5a3a', size: 2 },
+  { name: 'Troll', hp: 84, ac: 15, initMod: 1, color: '#3f6a4a', size: 2 },
+];
+
+function tokenDot(t) {
+  return t.img
+    ? `<span class="dot" style="background-image:url('${esc(t.img)}');background-color:${t.color}"></span>`
+    : `<span class="dot" style="background:${t.color}">${esc(initials(t.name))}</span>`;
+}
+
+function renderParty() {
+  const panel = $('[data-panel=party]');
+  const s = currentScene();
+  if (!s) return;
+  const tokens = Object.values(s.tokens);
+  const mine = tokens.filter((t) => t.owner === store.playerId);
+  const pcs = tokens.filter((t) => t.kind === 'pc' && t.owner !== store.playerId);
+  const others = tokens.filter((t) => t.kind !== 'pc' && t.owner !== store.playerId);
+  const item = (t) => `<div class="list-item ${store.selected === t.id ? 'sel' : ''}" data-token="${t.id}">
+      ${tokenDot(t)}
+      <div class="grow"><div class="title">${esc(t.name)}${t.hidden ? ' <span class="muted">(hidden)</span>' : ''}</div>
+      <div class="sub">${canControl(t) ? `HP ${t.hp}/${t.maxHp} · AC ${t.ac}` : esc(store.players[t.owner]?.name || (t.kind === 'pc' ? 'Player character' : 'Creature'))}</div></div></div>`;
+  const section = (title, list) => (list.length ? `<div class="section-title">${title}</div><div class="list">${list.map(item).join('')}</div>` : '');
+  panel.innerHTML = `
+    <button class="btn primary" id="add-token-btn">＋ ${store.isGM ? 'Add a token' : 'Add my character'}</button>
+    ${store.isGM ? `<div class="section-title">Quick monsters <span class="muted" style="text-transform:none;letter-spacing:0">click to drop on the map</span></div>
+      <div class="presets">${MONSTERS.map((m, k) => `<button class="btn small" data-monster="${k}">${m.name}</button>`).join('')}</div>` : ''}
+    ${section(store.isGM ? 'Your tokens' : 'Your characters', mine)}
+    ${section('Party', pcs)}
+    ${section(store.isGM ? 'Creatures & NPCs' : 'Others on the map', others)}
+    ${tokens.length ? '' : '<div class="empty">No tokens yet. Add one to get started!</div>'}`;
+  panel.querySelector('#add-token-btn').addEventListener('click', () => tokenForm());
+  panel.querySelectorAll('[data-monster]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const m = MONSTERS[b.dataset.monster];
+      const count = Object.values(s.tokens).filter((t) => t.name.startsWith(m.name)).length;
+      placeToken({ ...m, maxHp: m.hp, name: count ? `${m.name} ${count + 1}` : m.name, kind: 'monster' });
+    }),
+  );
+  panel.querySelectorAll('[data-token]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const t = s.tokens[el.dataset.token];
+      store.selected = t.id;
+      emit('selection', t.id);
+      board.centerOn(t.x + (t.size || 1) / 2, t.y + (t.size || 1) / 2);
+    }),
+  );
+}
+
+function renderPartySelection() {
+  $$('[data-panel=party] [data-token]').forEach((el) => el.classList.toggle('sel', el.dataset.token === store.selected));
+}
+
+let recentPlacements = [];
+export function placeToken(data) {
+  const s = currentScene();
+  const c = board.viewCenter();
+  const size = data.size || 1;
+  // find a free nearby square
+  let x = Math.round(c.x - size / 2);
+  let y = Math.round(c.y - size / 2);
+  const now = Date.now();
+  recentPlacements = recentPlacements.filter((p) => now - p.t < 3000 && p.sceneId === s.id);
+  const others = [...Object.values(s.tokens), ...recentPlacements];
+  const taken = (px, py) => others.some((t) => Math.abs(t.x - px) < Math.max(size, t.size || 1) && Math.abs(t.y - py) < Math.max(size, t.size || 1));
+  for (let r = 0; r < 6 && taken(x, y); r++) {
+    const spots = [];
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) spots.push([x + dx, y + dy]);
+    const free = spots.find(([px, py]) => !taken(px, py));
+    if (free) [x, y] = free;
+  }
+  x = Math.max(0, Math.min(s.map.w - size, x));
+  y = Math.max(0, Math.min(s.map.h - size, y));
+  recentPlacements.push({ x, y, size, t: now, sceneId: s.id });
+  emit('token-added-locally');
+  send('token:add', { sceneId: s.id, token: { ...data, x, y } });
+}
+
+export async function tokenForm(existing) {
+  const t = existing || { name: '', color: COLORS[Math.floor(Math.random() * COLORS.length)], hp: 10, maxHp: 10, ac: 10, initMod: 0, size: 1, kind: store.isGM ? 'npc' : 'pc' };
+  let img = t.img || null;
+  let color = t.color;
+  const playersOpts = Object.values(store.players).filter((p) => !p.isGM)
+    .map((p) => `<option value="${p.id}" ${t.owner === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const f = await modal(`
+    <h2>${existing ? 'Edit token' : store.isGM ? 'Add a token' : 'Add your character'}</h2>
+    <div style="display:grid;gap:10px;margin-top:10px">
+      <label>Name<input name="name" value="${esc(t.name)}" maxlength="40" required placeholder="${store.isGM ? 'Goblin boss' : 'Thalia the Brave'}" /></label>
+      <div class="grid3">
+        <label>Max HP<input name="maxHp" type="number" value="${t.maxHp}" min="0" max="9999" /></label>
+        <label>Armor Class<input name="ac" type="number" value="${t.ac}" min="0" max="50" /></label>
+        <label>Initiative bonus<input name="initMod" type="number" value="${t.initMod}" min="-10" max="20" /></label>
+      </div>
+      <div class="grid2">
+        <label>Size<select name="size">
+          ${[[0.5, 'Tiny'], [1, 'Small / Medium'], [2, 'Large'], [3, 'Huge'], [4, 'Gargantuan']].map(([v, n]) => `<option value="${v}" ${Number(t.size) === v ? 'selected' : ''}>${n}</option>`).join('')}
+        </select></label>
+        ${store.isGM ? `<label>Type<select name="kind">
+          ${[['pc', 'Player character'], ['npc', 'NPC'], ['monster', 'Monster']].map(([v, n]) => `<option value="${v}" ${t.kind === v ? 'selected' : ''}>${n}</option>`).join('')}
+        </select></label>` : '<span></span>'}
+      </div>
+      ${store.isGM ? `<label>Controlled by<select name="owner"><option value="">Just me (GM)</option>${playersOpts}</select></label>` : ''}
+      <label>Color<div class="color-row" id="color-row">${COLORS.map((c) => `<button type="button" class="color-dot ${c === color ? 'on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div></label>
+      <label>Picture (optional)<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="tok-img" /></label>
+      ${img ? `<label class="check"><input type="checkbox" name="clearImg" /> Remove current picture</label>` : ''}
+    </div>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">${existing ? 'Save' : 'Add to map'}</button></div>`,
+  {
+    onOpen(dlg) {
+      dlg.querySelector('#color-row').addEventListener('click', (e) => {
+        const c = e.target.dataset.c;
+        if (!c) return;
+        color = c;
+        dlg.querySelectorAll('.color-dot').forEach((d) => d.classList.toggle('on', d.dataset.c === c));
+      });
+      dlg.querySelector('[name=name]').focus();
+    },
+  });
+  if (!f) return;
+  const file = $('#tok-img')?.files?.[0];
+  if (file) {
+    try {
+      img = await uploadImage(file, store.code);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+  if (f.get('clearImg')) img = null;
+  const maxHp = Number(f.get('maxHp')) || 0;
+  const data = {
+    name: f.get('name'), maxHp, ac: Number(f.get('ac')) || 0, initMod: Number(f.get('initMod')) || 0,
+    size: Number(f.get('size')) || 1, color, img,
+  };
+  if (store.isGM) {
+    data.kind = f.get('kind');
+    data.owner = f.get('owner') || null;
+  }
+  if (existing) {
+    if (existing.maxHp !== maxHp && existing.hp === existing.maxHp) data.hp = maxHp;
+    send('token:update', { sceneId: currentScene().id, id: existing.id, patch: data });
+  } else {
+    placeToken({ ...data, hp: maxHp });
+  }
+}
+
+// ---------------------------------------------------------------- turns
+function renderTurns() {
+  const panel = $('[data-panel=turns]');
+  const init = store.initiative;
+  const s = store.scenes[store.activeScene];
+  const entries = init.entries;
+  const tokenOf = (e) => s?.tokens[e.tokenId];
+  panel.innerHTML = `
+    <div class="panel-box">
+      <div class="row" style="justify-content:space-between">
+        <b>${init.active ? `Round ${init.round}` : 'Turn order'}</b>
+        ${store.isGM ? (init.active
+          ? '<span class="row" style="flex:none"><button class="btn small" id="prev-turn">◀</button><button class="btn small primary" id="next-turn">Next turn ▶</button></span>'
+          : `<button class="btn small primary" id="start-combat" ${entries.length ? '' : 'disabled'}>Start combat</button>`) : ''}
+      </div>
+      <div class="list">${entries.length ? entries.map((e, k) => {
+        const t = tokenOf(e);
+        return `<div class="init-row ${init.active && k === init.turn ? 'current' : ''}">
+          ${t ? tokenDot(t) : '<span class="dot" style="background:#444">?</span>'}
+          <span class="name">${esc(e.name)}</span>
+          ${store.isGM ? `<input class="val" type="number" data-k="${k}" value="${e.value}" /><button class="btn small ghost" data-del="${k}" title="Remove">✕</button>` : `<b>${e.value ?? '?'}</b>`}
+        </div>`;
+      }).join('') : '<div class="empty">Nobody has rolled initiative yet.</div>'}</div>
+      ${store.isGM && init.active ? '<button class="btn small danger" id="end-combat">End combat</button>' : ''}
+    </div>
+    <div class="section-title">Roll initiative</div>
+    <div class="list">
+      ${store.isGM ? `<button class="btn" id="init-monsters">Roll for all creatures</button>` : ''}
+      <button class="btn" id="init-mine">Roll for my ${store.isGM ? 'tokens' : 'character(s)'}</button>
+      <button class="btn" id="init-selected">Roll for selected token</button>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin:0">Rolls 1d20 + the token's initiative bonus and sorts the order for you.</p>`;
+  const tokens = s ? Object.values(s.tokens) : [];
+  const rollFor = (list) => {
+    if (!list.length) return toast('No matching tokens on the map', 'error');
+    send('initiative:roll', { tokenIds: list.map((t) => t.id) });
+  };
+  panel.querySelector('#init-mine')?.addEventListener('click', () => rollFor(tokens.filter((t) => t.owner === store.playerId)));
+  panel.querySelector('#init-monsters')?.addEventListener('click', () => rollFor(tokens.filter((t) => t.kind !== 'pc')));
+  panel.querySelector('#init-selected')?.addEventListener('click', () => rollFor(tokens.filter((t) => t.id === store.selected && canControl(t))));
+  const set = (patch) => send('initiative:set', { initiative: { ...init, ...patch } });
+  panel.querySelector('#start-combat')?.addEventListener('click', () => {
+    set({ active: true, turn: 0, round: 1 });
+    send('chat', { text: '⚔️ Roll for initiative! Combat begins.' });
+  });
+  panel.querySelector('#end-combat')?.addEventListener('click', () => set({ active: false, turn: 0, round: 1, entries: [] }));
+  panel.querySelector('#next-turn')?.addEventListener('click', () => nextTurn(1));
+  panel.querySelector('#prev-turn')?.addEventListener('click', () => nextTurn(-1));
+  panel.querySelectorAll('.val').forEach((inp) =>
+    inp.addEventListener('change', () => {
+      const list = entries.map((e) => ({ ...e }));
+      list[inp.dataset.k].value = Number(inp.value) || 0;
+      list.sort((a, b) => b.value - a.value);
+      set({ entries: list });
+    }),
+  );
+  panel.querySelectorAll('[data-del]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const list = entries.filter((_, k) => k !== Number(b.dataset.del));
+      set({ entries: list, turn: Math.min(init.turn, Math.max(0, list.length - 1)) });
+    }),
+  );
+  renderInitStrip();
+}
+
+export function nextTurn(dir) {
+  const init = store.initiative;
+  if (!init.entries.length) return;
+  let turn = init.turn + dir;
+  let round = init.round;
+  if (turn >= init.entries.length) {
+    turn = 0;
+    round++;
+  } else if (turn < 0) {
+    turn = init.entries.length - 1;
+    round = Math.max(1, round - 1);
+  }
+  send('initiative:set', { initiative: { ...init, turn, round } });
+}
+
+function renderInitStrip() {
+  const strip = $('#init-strip');
+  const init = store.initiative;
+  strip.hidden = !init.active || !init.entries.length;
+  if (strip.hidden) return;
+  const s = store.scenes[store.activeScene];
+  strip.innerHTML = `<span class="round">Round ${init.round}</span>${init.entries.map((e, k) => {
+    const t = s?.tokens[e.tokenId];
+    return `<span class="init-chip ${k === init.turn ? 'current' : ''}"><span class="dot" style="background:${t?.color || '#555'}">${esc(initials(e.name))}</span>${esc(e.name)}</span>`;
+  }).join('')}${store.isGM ? '<button class="btn small primary" id="strip-next">Next ▶</button>' : ''}`;
+  strip.querySelector('#strip-next')?.addEventListener('click', () => nextTurn(1));
+  strip.querySelector('.current')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+// ---------------------------------------------------------------- scenes
+function renderScenes() {
+  if (!store.isGM) return;
+  const panel = $('[data-panel=scenes]');
+  panel.innerHTML = `
+    <p class="muted" style="margin:0;font-size:12.5px">Scenes are your maps. Prep the next one while players explore this one, then move everyone over when you're ready.</p>
+    <div class="list">${store.sceneOrder.map((id) => {
+      const sc = store.scenes[id];
+      if (!sc) return '';
+      return `<div class="list-item scene-item" data-scene="${id}">
+        <div class="grow"><div class="title">${esc(sc.name)}</div><div class="sub">${sc.map.w} × ${sc.map.h} squares · ${Object.keys(sc.tokens).length} tokens</div></div>
+        ${id === store.activeScene ? '<span class="badge">Players here</span>' : ''}
+        ${id === store.viewScene && id !== store.activeScene ? '<span class="badge view">Viewing</span>' : ''}
+      </div>
+      <div class="row" style="margin:-2px 0 6px">
+        ${id !== store.viewScene ? `<button class="btn small" data-view="${id}">Open</button>` : ''}
+        ${id !== store.activeScene ? `<button class="btn small primary" data-activate="${id}">Move players here</button>` : ''}
+        <button class="btn small" data-rename="${id}">Rename</button>
+        ${id !== store.activeScene ? `<button class="btn small danger" data-delete="${id}">Delete</button>` : ''}
+      </div>`;
+    }).join('')}</div>
+    <div class="section-title">New scene</div>
+    <div class="gen-grid">
+      <button class="gen" data-new=""><span class="ico">⬜</span><b>Blank</b><small>Grassy field to build on</small></button>
+      ${Object.entries(GENERATORS).map(([k, g]) => `<button class="gen" data-new="${k}"><b>${g.name}</b><small>${g.blurb}</small></button>`).join('')}
+    </div>`;
+  panel.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.view) {
+      store.viewScene = b.dataset.view;
+      store.selected = null;
+      emit('scene-view');
+    } else if (b.dataset.activate) send('scene:activate', { id: b.dataset.activate });
+    else if (b.dataset.rename) {
+      const f = await modal(`<h2>Rename scene</h2><label>Name<input name="name" value="${esc(store.scenes[b.dataset.rename].name)}" maxlength="40" /></label>
+        <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Save</button></div>`);
+      if (f) send('scene:rename', { id: b.dataset.rename, name: f.get('name') });
+    } else if (b.dataset.delete) {
+      const f = await modal(`<h2>Delete “${esc(store.scenes[b.dataset.delete].name)}”?</h2><p class="muted">This removes the map and its tokens. It can't be undone.</p>
+        <div class="actions"><button class="btn" value="cancel">Keep it</button><button class="btn danger">Delete</button></div>`);
+      if (f) send('scene:delete', { id: b.dataset.delete });
+    } else if ('new' in b.dataset) {
+      const kind = b.dataset.new;
+      const name = kind ? `${GENERATORS[kind].name} ${store.sceneOrder.length + 1}` : `Scene ${store.sceneOrder.length + 1}`;
+      const size = kind === 'tavern' ? [28, 20] : [32, 22];
+      const { request } = await import('./net.js');
+      const res = await request('scene:create', { name, generator: kind || null, w: size[0], h: size[1] });
+      if (res?.id) {
+        store.viewScene = res.id;
+        store.selected = null;
+        emit('scene-view');
+        toast('New scene ready. Players will see it when you move them here.', 'good');
+      }
+    }
+  };
+}

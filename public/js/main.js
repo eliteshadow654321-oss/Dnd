@@ -1,0 +1,406 @@
+import { store, emit, on, currentScene } from './store.js';
+import { socket, request, send } from './net.js';
+import { createBoard } from './board.js';
+import { $, $$, esc, toast, initials, modal } from './util.js';
+import { initSidebar, renderChatMessage } from './sidebar.js';
+import { initBuildPanel } from './buildpanel.js';
+import { initTokenCard } from './tokencard.js';
+
+// ---------------------------------------------------------------- identity
+const LS = {
+  get: (k, d) => {
+    try {
+      return JSON.parse(localStorage.getItem(`emberhold:${k}`)) ?? d;
+    } catch {
+      return d;
+    }
+  },
+  set: (k, v) => localStorage.setItem(`emberhold:${k}`, JSON.stringify(v)),
+};
+let playerId = LS.get('playerId');
+if (!playerId) {
+  playerId = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+  LS.set('playerId', playerId);
+}
+const tables = LS.get('tables', {}); // code -> {name, gmKey?, lastName}
+
+function rememberTable(code, data) {
+  tables[code] = { ...tables[code], ...data, seen: Date.now() };
+  LS.set('tables', tables);
+}
+
+// ---------------------------------------------------------------- lobby
+function lobbyEmbers() {
+  const box = $('.embers');
+  for (let i = 0; i < 26; i++) {
+    const e = document.createElement('i');
+    e.style.left = `${Math.random() * 100}%`;
+    e.style.animationDuration = `${7 + Math.random() * 9}s`;
+    e.style.animationDelay = `${-Math.random() * 12}s`;
+    e.style.setProperty('--drift', `${(Math.random() - 0.5) * 160}px`);
+    e.style.transform = `scale(${0.5 + Math.random()})`;
+    box.append(e);
+  }
+}
+
+function showLobby() {
+  $('#lobby').hidden = false;
+  $('#table').hidden = true;
+  const lastName = LS.get('name', '');
+  $$('input[name=name]').forEach((i) => (i.value = lastName));
+  const hashCode = location.hash.replace('#', '').toUpperCase();
+  if (hashCode) {
+    $('#join-form [name=code]').value = hashCode;
+    $('#join-form [name=name]').focus();
+  }
+  const list = Object.entries(tables).sort((a, b) => b[1].seen - a[1].seen).slice(0, 6);
+  $('#recent').hidden = !list.length;
+  $('#recent ul').innerHTML = list
+    .map(([code, t]) => `<li><span class="name">${esc(t.name || code)}</span>${t.gmKey ? '<span class="badge">GM</span>' : ''}
+      <code class="muted">${code}</code><button class="btn small" data-code="${code}">Open</button></li>`)
+    .join('');
+}
+
+$('#recent').addEventListener('click', (e) => {
+  const code = e.target.closest('[data-code]')?.dataset.code;
+  if (!code) return;
+  const name = LS.get('name', '') || tables[code]?.lastName;
+  if (!name) {
+    $('#join-form [name=code]').value = code;
+    $('#join-form [name=name]').focus();
+    return;
+  }
+  join(code, name);
+});
+
+$('#create-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const name = f.get('name').trim();
+  if (!name) return;
+  LS.set('name', name);
+  const res = await request('table:create', { name: f.get('table').trim() || 'Our adventure' });
+  if (!res?.ok) return ($('#lobby-error').textContent = 'Could not create a table. Try again?');
+  rememberTable(res.code, { gmKey: res.gmKey, name: f.get('table').trim() || 'Our adventure' });
+  join(res.code, name);
+});
+
+$('#join-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const code = f.get('code').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const name = f.get('name').trim();
+  if (!code || !name) return;
+  LS.set('name', name);
+  join(code, name);
+});
+
+let joined = null;
+async function join(code, name) {
+  $('#lobby-error').textContent = '';
+  const res = await request('table:join', { code, name, playerId, gmKey: tables[code]?.gmKey });
+  if (!res?.ok) {
+    $('#lobby-error').textContent = res?.error || 'Could not join.';
+    showLobby();
+    return;
+  }
+  joined = { code, name };
+  rememberTable(code, { name: res.state.name, lastName: name });
+  history.replaceState(null, '', `#${code}`);
+  store.code = code;
+  store.isGM = res.isGM;
+  store.playerId = res.playerId;
+  document.body.classList.toggle('is-gm', store.isGM);
+  ensureUi();
+  loadState(res.state, true);
+  enterTable();
+}
+
+// Reconnect after a dropped connection (wifi blips, laptop sleep)
+socket.on('connect', () => {
+  if (joined) {
+    request('table:join', { code: joined.code, name: joined.name, playerId, gmKey: tables[joined.code]?.gmKey }).then((res) => {
+      if (res?.ok) {
+        loadState(res.state, false);
+        toast('Reconnected', 'good');
+      }
+    });
+  }
+});
+socket.on('disconnect', () => joined && toast('Connection lost — trying to reconnect…', 'error'));
+
+function loadState(state, first) {
+  const prevView = store.viewScene;
+  store.tableName = state.name;
+  store.players = state.players;
+  store.scenes = state.scenes;
+  store.sceneOrder = state.sceneOrder;
+  store.activeScene = state.activeScene;
+  store.viewScene = store.isGM && prevView && state.scenes[prevView] ? prevView : state.activeScene;
+  store.chat = state.chat;
+  store.initiative = state.initiative;
+  if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
+  emit('state', { first, sceneChanged: prevView !== store.viewScene });
+}
+
+// ---------------------------------------------------------------- table
+let board;
+function ensureUi() {
+  if (board) return;
+  board = createBoard($('#board'));
+  initSidebar(board);
+  initBuildPanel(board);
+  initTokenCard(board);
+}
+
+function enterTable() {
+  $('#lobby').hidden = true;
+  $('#table').hidden = false;
+  requestAnimationFrame(() => board.fit());
+  renderTopbar();
+  if (store.isGM && !LS.get('gm-welcomed')) {
+    LS.set('gm-welcomed', true);
+    setTimeout(() => {
+      hint('Tip: click “Build” to make maps. Click “Invite players” to share your table.', 7000);
+    }, 600);
+  }
+}
+
+on('state', ({ sceneChanged }) => {
+  renderTopbar();
+  if (sceneChanged && board) requestAnimationFrame(() => board.fit());
+});
+on('scene-view', () => {
+  renderTopbar();
+  board?.fit();
+});
+
+function renderTopbar() {
+  const name = $('#table-name');
+  name.textContent = store.tableName;
+  name.contentEditable = store.isGM ? 'true' : 'false';
+  const s = currentScene();
+  $('#scene-name').textContent = s ? s.name : '';
+  $('#players').innerHTML = Object.values(store.players)
+    .sort((a, b) => b.isGM - a.isGM)
+    .map((p) => `<div class="avatar ${p.online ? '' : 'offline'}" style="background:${p.color}" title="${esc(p.name)}${p.isGM ? ' (GM)' : ''}${p.online ? '' : ' — away'}">
+        ${p.isGM ? '<span class="crown">👑</span>' : ''}${esc(initials(p.name))}</div>`)
+    .join('');
+  const banner = $('#gm-view-banner');
+  const elsewhere = store.isGM && store.viewScene !== store.activeScene;
+  banner.hidden = !elsewhere;
+  if (elsewhere) {
+    banner.innerHTML = `Prepping <b>${esc(s?.name)}</b> — players can't see this yet
+      <button class="btn small primary" id="move-party">Move players here</button>
+      <button class="btn small" id="back-party">Back to players</button>`;
+  }
+}
+
+$('#gm-view-banner').addEventListener('click', (e) => {
+  if (e.target.id === 'move-party') send('scene:activate', { id: store.viewScene });
+  if (e.target.id === 'back-party') {
+    store.viewScene = store.activeScene;
+    store.selected = null;
+    emit('scene-view');
+  }
+});
+
+$('#table-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    e.target.blur();
+  }
+});
+$('#table-name').addEventListener('blur', (e) => {
+  if (!store.isGM) return;
+  const name = e.target.textContent.trim();
+  if (name && name !== store.tableName) send('table:rename', { name });
+  else e.target.textContent = store.tableName;
+});
+
+$('#invite-btn').addEventListener('click', async () => {
+  const link = `${location.origin}/#${store.code}`;
+  modal(`<h2>Invite your players</h2>
+    <p class="muted">Send them this link. They just type their name and they're in — no account needed.</p>
+    <label>Invite link<input readonly value="${esc(link)}" id="invite-link" /></label>
+    <p class="muted" style="margin:14px 0 6px">Or tell them the table code:</p>
+    <div class="invite-code">${esc(store.code)}</div>
+    <div class="actions"><button class="btn" value="cancel">Close</button><button class="btn primary" type="button" id="copy-link">Copy link</button></div>`,
+  {
+    onOpen(dlg) {
+      dlg.querySelector('#invite-link').select();
+      dlg.querySelector('#copy-link').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          toast('Link copied', 'good');
+        } catch {
+          dlg.querySelector('#invite-link').select();
+          document.execCommand('copy');
+          toast('Link copied', 'good');
+        }
+      });
+    },
+  });
+});
+
+// ---------------------------------------------------------------- tools
+const TOOL_HINTS = {
+  select: 'Drag your tokens to move them. Drag empty space to look around. Double-click a door to open it.',
+  ruler: 'Drag to measure distance (5 ft per square).',
+  ping: 'Click to ping a spot for everyone.',
+};
+export function setTool(tool) {
+  store.tool = tool;
+  $$('.toolbar [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  emit('tool', tool);
+  if (TOOL_HINTS[tool]) hint(TOOL_HINTS[tool]);
+}
+$$('.toolbar [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$('#build-toggle').addEventListener('click', () => emit('build-toggle'));
+$('#grid-toggle').addEventListener('click', (e) => e.currentTarget.classList.toggle('active', !board.toggleGrid()));
+$('#fit-btn').addEventListener('click', () => board.fit());
+$('#zoom-in').addEventListener('click', () => board.zoom(1.25));
+$('#zoom-out').addEventListener('click', () => board.zoom(0.8));
+
+window.addEventListener('keydown', (e) => {
+  if ($('#table').hidden || e.target.closest('input, textarea, select, [contenteditable=true]') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'v') setTool('select');
+  else if (k === 'r') setTool('ruler');
+  else if (k === 'p') setTool('ping');
+  else if (k === 'g') $('#grid-toggle').click();
+  else if (k === 'f') board.fit();
+  else if (k === 'b' && store.isGM) emit('build-toggle');
+  else if (k === 'enter') {
+    e.preventDefault();
+    $('#chat-input').focus();
+  }
+});
+
+let hintTimer;
+export function hint(text, ms = 4000) {
+  $('#hint').textContent = text;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => ($('#hint').textContent = ''), ms);
+}
+on('hint', (t) => hint(t));
+on('toast', ({ text, kind }) => toast(text, kind));
+
+// ---------------------------------------------------------------- server events
+const sceneOf = (id) => store.scenes[id];
+
+socket.on('state', (state) => loadState(state, false));
+socket.on('players', (players) => {
+  store.players = players;
+  renderTopbar();
+  emit('players');
+});
+socket.on('table:rename', ({ name }) => {
+  store.tableName = name;
+  rememberTable(store.code, { name });
+  renderTopbar();
+});
+socket.on('toast', ({ text, kind }) => toast(text, kind));
+
+socket.on('scene:upsert', ({ scene, sceneOrder }) => {
+  store.scenes[scene.id] = scene;
+  store.sceneOrder = sceneOrder;
+  emit('scenes');
+});
+socket.on('scene:rename', ({ id, name }) => {
+  if (sceneOf(id)) sceneOf(id).name = name;
+  renderTopbar();
+  emit('scenes');
+});
+socket.on('scene:delete', ({ id, sceneOrder }) => {
+  delete store.scenes[id];
+  store.sceneOrder = sceneOrder;
+  if (store.viewScene === id) {
+    store.viewScene = store.activeScene;
+    emit('scene-view');
+  }
+  emit('scenes');
+});
+socket.on('scene:activate', ({ id }) => {
+  store.activeScene = id;
+  store.viewScene = id;
+  store.selected = null;
+  emit('scene-view');
+  emit('scenes');
+});
+
+socket.on('map:paint', ({ sceneId, changes }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  for (const [i, layer, v] of changes) (layer === 'f' ? s.map.floor : s.map.walls)[i] = v;
+});
+socket.on('map:replace', ({ sceneId, map }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  const sizeChanged = s.map.w !== map.w || s.map.h !== map.h;
+  s.map = map;
+  emit('map');
+  if (sizeChanged && sceneId === store.viewScene) board?.fit();
+});
+socket.on('map:bg', ({ sceneId, bg }) => {
+  if (sceneOf(sceneId)) sceneOf(sceneId).map.bg = bg;
+  emit('map');
+});
+socket.on('prop:upsert', ({ sceneId, prop }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  const k = s.map.props.findIndex((p) => p.id === prop.id);
+  if (k >= 0) s.map.props[k] = prop;
+  else s.map.props.push(prop);
+});
+socket.on('prop:remove', ({ sceneId, ids }) => {
+  const s = sceneOf(sceneId);
+  if (s) s.map.props = s.map.props.filter((p) => !ids.includes(p.id));
+});
+
+socket.on('token:upsert', ({ sceneId, token }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  const isNew = !s.tokens[token.id];
+  s.tokens[token.id] = token;
+  if (isNew && (token.owner === store.playerId || store.isGM) && sceneId === store.viewScene && pendingSelect) {
+    pendingSelect = false;
+    store.selected = token.id;
+    emit('selection', token.id);
+  }
+  emit('tokens');
+});
+socket.on('token:remove', ({ sceneId, id }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  delete s.tokens[id];
+  board?.forgetToken(id);
+  if (store.selected === id) {
+    store.selected = null;
+    emit('selection', null);
+  }
+  emit('tokens');
+});
+let pendingSelect = false;
+on('token-added-locally', () => (pendingSelect = true));
+
+socket.on('chat:new', (msg) => {
+  store.chat.push(msg);
+  if (store.chat.length > 300) store.chat.shift();
+  renderChatMessage(msg, true);
+});
+socket.on('ping', (p) => {
+  if (p.sceneId !== store.viewScene) return;
+  board?.addPing(p);
+});
+socket.on('initiative', (init) => {
+  store.initiative = init;
+  emit('initiative');
+});
+
+// ---------------------------------------------------------------- boot
+lobbyEmbers();
+const hashCode = location.hash.replace('#', '').toUpperCase();
+const savedName = LS.get('name', '');
+if (hashCode && savedName && tables[hashCode]) join(hashCode, savedName);
+else showLobby();
