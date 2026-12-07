@@ -16,6 +16,8 @@ import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './sol
 import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
 import { cleanSheet } from '../public/js/shared/sheet.js';
 import { castSpell, shortRest, longRest, deathSave } from '../public/js/shared/play.js';
+import { resolveArea, concentrationCheck, startConcentration, dropConcentration, tickEffects, cleanEffects, spellDuration, tokenInCells, SAVE_ABILITIES, ABILITY_NAME } from '../public/js/shared/effects.js';
+import { templateGeom } from '../public/js/shared/areas.js';
 import { askSage } from './sage.js';
 import { cleanPack, searchLibrary } from '../public/js/shared/packs.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
@@ -87,6 +89,8 @@ function cleanTokenPatch(patch, isGM) {
   if ('attacks' in patch && Array.isArray(patch.attacks)) out.attacks = patch.attacks.slice(0, 6).map(cleanAttack).filter(Boolean);
   if ('sight' in patch) out.sight = Math.round(num(patch.sight, 0, 300, 60) / 5) * 5;
   if ('sheet' in patch) out.sheet = patch.sheet === null ? null : cleanSheet(patch.sheet);
+  if ('effects' in patch) out.effects = cleanEffects(patch.effects, CONDITIONS);
+  if ('concentration' in patch) out.concentration = typeof patch.concentration === 'string' && patch.concentration.trim() ? patch.concentration.trim().slice(0, 40) : null;
   if (isGM) {
     if ('owner' in patch) out.owner = typeof patch.owner === 'string' ? patch.owner.slice(0, 40) : null;
     if ('hidden' in patch) out.hidden = !!patch.hidden;
@@ -224,7 +228,31 @@ function checkSpottedFor(room, scene) {
   startCombat(room, [...heroes, ...group]);
 }
 
-const broadcast = { emitScoped: emitScopedFor, emitToken: emitTokenFor, pushChat: pushChatFor, sendInitiative: sendInitiativeFor };
+// a concentrating creature that takes damage makes a Constitution save, rolled here for all to see
+function afterHurt(room, t, damage) {
+  const c = concentrationCheck(t, damage, (e) => roll(e));
+  if (!c) return null;
+  const gmOnly = !!t.hidden;
+  if (c.down) pushChatFor(room, { from: 'narrator', name: 'Narrator', text: `${t.name} drops to 0 hit points and loses concentration on ${c.spell}.`, gmOnly });
+  else {
+    pushChatFor(room, { from: 'narrator', name: t.name, color: t.color, label: `Concentration on ${c.spell} (DC ${c.dc})`, roll: c.roll, gmOnly });
+    pushChatFor(room, { from: 'narrator', name: 'Narrator', text: c.kept ? `${t.name} keeps concentrating on ${c.spell}.` : `${t.name} loses concentration: ${c.spell} ends.`, gmOnly });
+  }
+  return c;
+}
+
+// effects count down at the start of each creature's turn
+function startTurn(room) {
+  const init = room.initiative;
+  const s = room.scenes[room.activeScene];
+  const t = s?.tokens[init.entries[init.turn]?.tokenId];
+  if (!init.active || !t?.effects?.length) return;
+  const ended = tickEffects(t);
+  for (const e of ended) pushChatFor(room, { from: 'narrator', name: 'Narrator', text: `${e.name} ends on ${t.name}.`, gmOnly: !!t.hidden });
+  emitTokenFor(room, s.id, t);
+}
+
+const broadcast = { emitScoped: emitScopedFor, emitToken: emitTokenFor, pushChat: pushChatFor, sendInitiative: sendInitiativeFor, afterHurt, startTurn };
 
 // ---------- zone NPCs wander on their own ----------
 const WANDER_MS = Number(process.env.WANDER_MS) || 1600;
@@ -480,8 +508,10 @@ io.on('connection', (socket) => {
     if (!t) return;
     if (!me.isGM && (t.owner !== me.playerId || s.id !== room.activeScene)) return;
     const prevHidden = t.hidden;
+    const prevHp = t.hp;
     Object.assign(t, cleanTokenPatch(data.patch, me.isGM));
     if (t.hp > 0 && (t.sheet?.death?.s || t.sheet?.death?.f)) t.sheet.death = { s: 0, f: 0 };
+    if (t.hp < prevHp) afterHurt(room, t, prevHp - t.hp);
     touch();
     emitToken(s.id, t, prevHidden);
     if (room.solo && s.id === room.activeScene && ('x' in (data.patch || {}) || 'y' in (data.patch || {}))) checkSpotted(s);
@@ -524,6 +554,13 @@ io.on('connection', (socket) => {
     if (r.error) return socket.emit('toast', { kind: 'error', text: r.error });
     if (r.slot) applyChar(c.s, c.t, { sheet: { ...r.sheet, classKey: c.t.sheet.classKey, ancestryKey: c.t.sheet.ancestryKey, kit: c.t.sheet.kit } });
     charSay(c.t, r.text);
+    const dur = spellDuration(r.spell.text);
+    if (dur.concentration) {
+      const was = startConcentration(c.t, r.spell.name, dur.rounds);
+      if (was && was !== r.spell.name) charSay(c.t, `stops concentrating on ${was}.`);
+      charSay(c.t, `is concentrating on ${r.spell.name}${dur.rounds ? ` (up to ${dur.rounds} rounds)` : ''}. Taking damage means a Constitution save to keep it.`);
+      applyChar(c.s, c.t, {});
+    }
     for (const x of r.rolls) charRoll(c.t, x.expr, x.label);
   });
 
@@ -625,6 +662,7 @@ io.on('connection', (socket) => {
     if (!requireGM()) return;
     const init = data?.initiative;
     if (!init || !Array.isArray(init.entries)) return;
+    const was = { turn: room.initiative.turn, round: room.initiative.round };
     room.initiative = {
       entries: init.entries.slice(0, 100).map((e) => ({
         tokenId: str(e.tokenId, 40) || null, name: str(e.name, 40) || '?', value: Math.round(num(e.value, -50, 100)), hidden: !!e.hidden,
@@ -633,6 +671,7 @@ io.on('connection', (socket) => {
       round: Math.round(num(init.round, 1, 9999, 1)),
       active: !!init.active,
     };
+    if (room.initiative.active && (room.initiative.turn !== was.turn || room.initiative.round !== was.round)) startTurn(room);
     touch();
     sendInitiative();
     maybeRunAI(room, broadcast);
@@ -646,6 +685,7 @@ io.on('connection', (socket) => {
     const t = room.scenes[room.activeScene]?.tokens[entry?.tokenId];
     if (!init.active || (!me.isGM && t?.owner !== me.playerId)) return;
     advanceTurn(room);
+    startTurn(room);
     touch();
     sendInitiative();
     maybeRunAI(room, broadcast);
@@ -682,6 +722,7 @@ io.on('connection', (socket) => {
     }
     const text = narrate(ev, byId);
     if (text) pushChat({ from: 'narrator', name: 'Narrator', text });
+    if (ev.damage) afterHurt(room, target, ev.damage);
     touch();
     emitToken(s.id, target, prevHidden);
     emitToken(s.id, attacker);
@@ -1102,6 +1143,53 @@ io.on('connection', (socket) => {
     s.drawings = s.drawings.filter((d) => !gone.includes(d.id));
     touch();
     emitScoped('draw:remove', s.id, { sceneId: s.id, ids: gone });
+  });
+
+  // a spell area: everyone caught in it rolls a save, damage and conditions are applied
+  socket.on('area:resolve', (data, ack) => {
+    const reply = (r) => typeof ack === 'function' && ack(r);
+    const s = room && me && scene(data?.sceneId);
+    const d = s?.drawings?.find((x) => x.id === data?.drawingId);
+    if (!d || !d.template) return reply({ error: 'That spell area is gone.' });
+    if (!me.isGM && d.owner !== me.playerId) return reply({ error: 'Only the person who placed it, or the GM, can use it.' });
+    const save = SAVE_ABILITIES.includes(data.save) ? data.save : 'dex';
+    const dc = Math.round(num(data.dc, 1, 40, 13));
+    const damage = str(data.damage, 40).replace(/\s+/g, '');
+    if (damage) {
+      try {
+        roll(damage);
+      } catch {
+        return reply({ error: `“${damage}” isn’t a dice roll Emberhold understands. Try 8d6.` });
+      }
+    }
+    const condition = CONDITIONS.includes(data.condition) ? data.condition : null;
+    const g = templateGeom(d, s.map);
+    const caught = Object.values(s.tokens).filter((t) => tokenInCells(t, g.cells, s.map) && (me.isGM || !t.hidden) && !(Array.isArray(data.skip) && data.skip.includes(t.id)));
+    if (!caught.length) return reply({ error: 'Nobody is inside the area.' });
+    const name = str(data.name, 40) || 'The spell';
+    const res = resolveArea(caught, { save, dc, damage, half: !!data.half, condition, rounds: Math.round(num(data.rounds, 0, 1000, 0)), name }, (e) => roll(e));
+    const who = room.players[me.playerId];
+    if (res.damageRoll) pushChat({ from: me.playerId, name: who?.name || 'Someone', color: who?.color, label: `${name}: damage`, roll: res.damageRoll });
+    const lines = res.results.map((r) => `${r.name}: ${r.autoFail ? 'fails automatically' : `${r.roll.total} (${r.passed ? 'saved' : 'failed'})`}${r.damage ? `, takes ${r.damage}` : ''}${r.condition ? `, ${r.condition}` : ''}`);
+    pushChat({ from: 'narrator', name: 'Narrator', text: `${name}, DC ${dc} ${ABILITY_NAME[save]} save. ${lines.join('; ')}.`, gmOnly: caught.every((t) => t.hidden) });
+    for (const r of res.results) {
+      const t = s.tokens[r.id];
+      if (r.damage) afterHurt(room, t, r.damage);
+      emitToken(s.id, t);
+    }
+    touch();
+    reply({ ok: true, results: res.results.map(({ id, name: n, passed, damage: dmg }) => ({ id, name: n, passed, damage: dmg })) });
+    if (room.initiative.active) maybeRunAI(room, broadcast);
+  });
+
+  socket.on('concentration:drop', (data) => {
+    const s = room && me && scene(data?.sceneId);
+    const t = s?.tokens[data?.id];
+    if (!t || (!me.isGM && t.owner !== me.playerId) || !t.concentration) return;
+    const was = dropConcentration(t);
+    pushChat({ from: 'narrator', name: 'Narrator', text: `${t.name} stops concentrating on ${was}.`, gmOnly: !!t.hidden });
+    touch();
+    emitToken(s.id, t);
   });
 
   // ----- weather and ambient sound -----

@@ -52,6 +52,7 @@ export async function maybeRunAI(room, b) {
         break;
       }
       advanceTurn(room);
+      b.startTurn?.(room);
       b.sendInitiative(room);
       save(room);
       if (!skip) await sleep(PACE);
@@ -126,6 +127,7 @@ async function takeTurn(room, scene, actor, b) {
       }
       const text = narrate(ev, byId);
       if (text) b.pushChat(room, { from: 'narrator', name: 'Narrator', text });
+      if (ev.damage) b.afterHurt?.(room, target, ev.damage);
       b.emitToken(room, scene.id, target, before.get(target.id)?.hidden);
       if (attack?.uses !== undefined) b.emitToken(room, scene.id, actor);
       await sleep(PACE);

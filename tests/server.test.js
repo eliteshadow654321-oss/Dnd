@@ -403,3 +403,43 @@ test('spells, rests and death saves: the server rolls and keeps the sheet honest
   assert.deepEqual(fresh.sheet.death, { s: 0, f: 0 });
   [gm, pl, p2].forEach((s) => s.close());
 });
+
+test('spell areas roll saves for everyone inside; damage tests concentration; effects tick each turn', async () => {
+  const { gm, pl, p2, sceneId } = await table();
+  const ids = [];
+  for (const [name, x] of [['Goblin A', 5], ['Goblin B', 6]]) {
+    const up = next(gm, 'token:upsert');
+    gm.emit('token:add', { sceneId, token: { name, x, y: 5, hp: 40, maxHp: 40, kind: 'monster' } });
+    ids.push((await up).token.id);
+  }
+  const drawn = next(gm, 'draw:add');
+  gm.emit('draw:add', { sceneId, drawing: { kind: 'circle', a: { x: 6, y: 6 }, b: { x: 8, y: 6 }, template: true, color: '#ff8800' } });
+  const d = (await drawn).drawing;
+  // a player can't use the GM's area
+  assert.ok((await call(pl, 'area:resolve', { sceneId, drawingId: d.id, save: 'dex', dc: 15, damage: '8d6' })).error);
+  const r = await call(gm, 'area:resolve', { sceneId, drawingId: d.id, save: 'dex', dc: 15, damage: '8d6', half: true, name: 'Fireball' });
+  assert.equal(r.results.length, 2);
+  for (const x of r.results) assert.ok(x.damage > 0 || !x.passed);
+
+  // concentration: damage via the HP buttons triggers a Con save
+  const chat = [];
+  gm.on('chat:new', (m) => chat.push(m));
+  gm.emit('token:update', { sceneId, id: ids[0], patch: { concentration: 'Bless', conditions: ['concentrating'] } });
+  await wait(80);
+  gm.emit('token:update', { sceneId, id: ids[0], patch: { hp: 1 } });
+  await wait(120);
+  assert.ok(chat.some((m) => /Concentration on Bless/.test(m.label || '')));
+
+  // a condition that lasts one round ends at the start of that creature's next turn
+  gm.emit('token:update', { sceneId, id: ids[1], patch: { conditions: ['prone'], effects: [{ name: 'prone', rounds: 1, condition: 'prone' }] } });
+  await wait(80);
+  gm.emit('initiative:set', { initiative: { entries: [{ tokenId: ids[0], name: 'A', value: 15 }, { tokenId: ids[1], name: 'B', value: 10 }], turn: 0, round: 1, active: true } });
+  await wait(80);
+  const ticked = next(gm, 'token:upsert');
+  gm.emit('initiative:set', { initiative: { entries: [{ tokenId: ids[0], name: 'A', value: 15 }, { tokenId: ids[1], name: 'B', value: 10 }], turn: 1, round: 1, active: true } });
+  const t = (await ticked).token;
+  assert.deepEqual(t.conditions, []);
+  assert.deepEqual(t.effects, []);
+  assert.ok(chat.some((m) => /prone ends on Goblin B/.test(m.text || '')));
+  [gm, pl, p2].forEach((s) => s.close());
+});

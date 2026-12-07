@@ -79,7 +79,9 @@ function render() {
     <div class="conds">${(mine && showAll ? CONDITIONS : t.conditions || []).map((c) => {
       const on = (t.conditions || []).includes(c);
       return `<button class="cond ${on ? 'on' : ''}" data-cond="${c}" style="${on ? `background:${conditionColor(c)};${['invisible', 'paralyzed', 'stunned'].includes(c) ? '' : 'color:#fff'}` : ''}" ${mine ? '' : 'disabled'}>${c}</button>`;
-    }).join('')}${mine ? `<button class="cond-toggle" data-act="conds">${showAll ? 'Done' : '＋ Condition'}</button>` : ''}</div>
+    }).join('')}${mine ? `<button class="cond-toggle" data-act="conds">${showAll ? 'Done' : '＋ Condition'}</button>` : ''}
+      ${mine && showAll ? '<label class="cond-rounds" title="Leave blank for a condition that lasts until you remove it">lasts <input id="cond-rounds" type="number" min="1" max="100" placeholder="∞" /> rounds</label>' : ''}</div>
+    ${t.concentration || t.effects?.length ? `<div class="effects">${t.concentration ? `<span class="fx conc" title="Taking damage means a Constitution save to keep it">🧠 Concentrating: ${esc(t.concentration)}${mine ? ' <button data-act="drop-conc" title="Stop concentrating">×</button>' : ''}</span>` : ''}${(t.effects || []).filter((e) => !e.concentration || e.name !== t.concentration).map((e) => `<span class="fx">⏳ ${esc(e.name)} · ${e.rounds} round${e.rounds === 1 ? '' : 's'}${mine ? ` <button data-effect="${esc(e.id)}" title="End it now">×</button>` : ''}</span>`).join('')}${t.concentration ? (t.effects || []).filter((e) => e.concentration && e.name === t.concentration).map((e) => `<span class="fx">⏳ ${e.rounds} round${e.rounds === 1 ? '' : 's'} left</span>`).join('') : ''}</div>` : ''}
     ${!mine && t.sheet ? '<div class="tc-actions"><button class="btn small" data-act="sheet">📋 View sheet</button></div>' : ''}
     ${mine ? `<div class="tc-actions">
       ${t.kind !== 'npc' ? '<button class="btn small" data-act="sheet">📋 Sheet</button>' : ''}
@@ -99,9 +101,25 @@ async function onClick(e, s, t) {
   if (!b) return;
   const patch = (p) => send('token:update', { sceneId: s.id, id: t.id, patch: p });
   if (b.dataset.cond) {
+    const c = b.dataset.cond;
     const set = new Set(t.conditions || []);
-    set.has(b.dataset.cond) ? set.delete(b.dataset.cond) : set.add(b.dataset.cond);
-    patch({ conditions: [...set] });
+    const adding = !set.has(c);
+    adding ? set.add(c) : set.delete(c);
+    let effects = (t.effects || []).filter((x) => x.condition !== c);
+    const rounds = Number($('#cond-rounds')?.value) || 0;
+    if (adding && rounds) effects = [...effects, { id: `e${Date.now().toString(36)}`, name: c, rounds, condition: c }];
+    patch({ conditions: [...set], effects });
+    return;
+  }
+  if (b.dataset.effect) {
+    const e = (t.effects || []).find((x) => x.id === b.dataset.effect);
+    const effects = (t.effects || []).filter((x) => x.id !== b.dataset.effect);
+    const conditions = e?.condition && !effects.some((x) => x.condition === e.condition) ? (t.conditions || []).filter((c) => c !== e.condition) : t.conditions || [];
+    patch({ effects, conditions });
+    return;
+  }
+  if (b.dataset.act === 'drop-conc') {
+    send('concentration:drop', { sceneId: s.id, id: t.id });
     return;
   }
   if (b.dataset.atk !== undefined) {

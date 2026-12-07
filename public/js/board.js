@@ -9,6 +9,7 @@ import { zoneOpts } from './toolopts.js';
 import { paintGround, animateLiquids } from './mapart.js';
 import { ZONE_THEMES } from './shared/zones.js';
 import { templateGeom, CONE_HALF } from './shared/areas.js';
+import { tokenInCells } from './shared/effects.js';
 
 const FEET_PER_CELL = 5;
 // which ground types blend into which: higher spills over lower
@@ -965,7 +966,10 @@ export function createBoard(canvas) {
       else removeDrawingAt(s, drag.at);
     } else if (drag.kind === 'template' && s) {
       const g = templateGeom({ kind: store.template, a: drag.a, b: drag.b }, s.map);
-      if (g.len >= 1) send('draw:add', { sceneId: s.id, drawing: { kind: store.template, a: drag.a, b: drag.b, color: drawColor(), template: true } });
+      if (g.len >= 1) {
+        send('draw:add', { sceneId: s.id, drawing: { kind: store.template, a: drag.a, b: drag.b, color: drawColor(), template: true } });
+        emit('hint', 'Double-click inside the area to roll saves for everyone caught in it.');
+      }
       else removeDrawingAt(s, drag.at);
     } else if (drag.kind === 'zone' && s) {
       const z = drag.shape;
@@ -1028,6 +1032,11 @@ export function createBoard(canvas) {
     const tk = tokenAt(pointer.wx, pointer.wy);
     if (tk?.kind === 'npc') {
       emit('talk', tk.id);
+      return;
+    }
+    const area = drawingAt(s, pointer.wx, pointer.wy);
+    if (area?.template && !tk) {
+      emit('area', area.id);
       return;
     }
     const i = idx(s.map, x, y);
@@ -1371,8 +1380,3 @@ function hexA(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-function tokenInCells(tk, cells, map) {
-  const size = Math.max(1, Math.round(tk.size || 1));
-  for (let oy = 0; oy < size; oy++) for (let ox = 0; ox < size; ox++) if (cells.includes((tk.y + oy) * map.w + tk.x + ox)) return true;
-  return false;
-}

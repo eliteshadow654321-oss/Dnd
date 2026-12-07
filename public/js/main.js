@@ -12,6 +12,7 @@ import { setSound, soundOn, setVolume, getVolume, SOUND_LABELS } from './ambienc
 import { joinVoice, leaveVoice, setMuted, isMuted } from './voice.js';
 import { talkTo } from './tokencard.js';
 import { initJournal } from './journal.js';
+import { initAreaDialog } from './areadialog.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -205,6 +206,7 @@ function ensureUi() {
   board = createBoard($('#board'));
   initSidebar(board);
   initJournal();
+  initAreaDialog();
   initBuildPanel(board);
   initTokenCard(board);
   initGmTools(board);
