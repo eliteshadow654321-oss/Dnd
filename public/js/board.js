@@ -6,6 +6,7 @@ import { autoWall, idx, inBounds, WALL } from './shared/map.js';
 import { visibleCells, viewersOf, litCells, lightsOf, tokenVisible } from './shared/vision.js';
 import { drawWeather } from './ambience.js';
 import { zoneOpts } from './toolopts.js';
+import { paintGround, animateLiquids } from './mapart.js';
 import { ZONE_THEMES } from './shared/zones.js';
 import { templateGeom, CONE_HALF } from './shared/areas.js';
 
@@ -125,23 +126,6 @@ export function createBoard(canvas) {
   function drawFog(s, t) {
     if (!fogActive(s)) return;
     const map = s.map;
-    // warm, flickering light pools in dark places
-    if (s.fog.light === 'dark') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (const l of lights) {
-        if (l.kind === 'lava') continue;
-        const flick = 1 + 0.06 * Math.sin(t / 90 + l.x * 3.1) + 0.04 * Math.sin(t / 53 + l.y * 1.7);
-        const r = (l.r + 0.5) * flick;
-        const g = ctx.createRadialGradient(l.x + 0.5, l.y + 0.5, 0.1, l.x + 0.5, l.y + 0.5, r);
-        g.addColorStop(0, 'rgba(255,170,70,0.28)');
-        g.addColorStop(0.5, 'rgba(255,130,40,0.10)');
-        g.addColorStop(1, 'rgba(255,120,40,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(l.x + 0.5 - r, l.y + 0.5 - r, r * 2, r * 2);
-      }
-      ctx.restore();
-    }
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.globalAlpha = playerView() ? 1 : 0.42;
@@ -206,72 +190,16 @@ export function createBoard(canvas) {
     const bg = image(map.bg);
     if (bg) ctx.drawImage(bg, 0, 0, map.w, map.h);
 
-    // floors
-    for (let y = y0; y <= y1; y++)
-      for (let x = x0; x <= x1; x++) {
-        const i = y * map.w + x;
-        const f = map.floor[i];
-        if (f === 0 && bg) continue;
-        if (map.walls[i] === WALL.WALL) continue;
-        ctx.drawImage(terrainTile(f, x, y), x, y, 1.01, 1.01);
-        if (f === 5 || f === 11) {
-          const a = 0.05 + 0.05 * Math.sin(t / 700 + x * 0.9 + y * 0.6);
-          ctx.fillStyle = `rgba(200,235,255,${a})`;
-          ctx.fillRect(x, y, 1, 1);
-        } else if (f === 7) {
-          const a = 0.1 + 0.1 * Math.sin(t / 500 + x * 1.3 + y * 0.7);
-          ctx.fillStyle = `rgba(255,200,80,${a})`;
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-
-    // soft natural edges between outdoor ground types (grass spills onto dirt, sand onto water…)
-    for (let y = y0; y <= y1; y++)
-      for (let x = x0; x <= x1; x++) {
-        const i = y * map.w + x;
-        const pc = BLEND[map.floor[i]];
-        if (pc === undefined || map.walls[i] === WALL.WALL) continue;
-        for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
-          if (!inBounds(map, x + dx, y + dy)) continue;
-          const nf = map.floor[idx(map, x + dx, y + dy)];
-          const pn = BLEND[nf];
-          if (pn === undefined || pn <= pc) continue;
-          edge(x, y, dx, dy, terrainColor(nf));
-        }
-      }
-
-    // soft shadows cast by walls onto floors
-    for (let y = y0; y <= y1; y++)
-      for (let x = x0; x <= x1; x++) {
-        const i = y * map.w + x;
-        if (map.walls[i] === WALL.WALL || (map.floor[i] === 0 && !bg)) continue;
-        const wallAt = (dx, dy) => inBounds(map, x + dx, y + dy) && map.walls[idx(map, x + dx, y + dy)] === WALL.WALL;
-        if (wallAt(0, -1)) shade(x, y, 0, 1);
-        if (wallAt(-1, 0)) shade(x, y, 1, 0);
-        if (wallAt(1, 0)) shade(x + 1, y, -1, 0);
-        if (wallAt(0, 1)) shade(x, y + 1, 0, -1);
-      }
-
-    // walls & doors
-    const wt = wallTexture();
-    for (let y = y0; y <= y1; y++)
-      for (let x = x0; x <= x1; x++) {
-        const i = y * map.w + x;
-        const w = map.walls[i];
-        if (w === WALL.WALL) {
-          ctx.drawImage(wt, x, y, 1.01, 1.01);
-          const open = (dx, dy) => inBounds(map, x + dx, y + dy) && map.walls[idx(map, x + dx, y + dy)] !== WALL.WALL;
-          ctx.fillStyle = 'rgba(255,255,255,0.10)';
-          if (open(0, 1)) ctx.fillRect(x, y + 0.92, 1, 0.08);
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          if (open(0, -1)) ctx.fillRect(x, y, 1, 0.06);
-        } else if (w === WALL.DOOR || w === WALL.DOOR_OPEN) {
-          drawDoor(map, x, y, w === WALL.DOOR_OPEN);
-        }
-      }
+    // ground, walls and doors come from a painted picture that's redone only when the map changes
+    const ground = groundFor(map, !!bg);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(ground.canvas, 0, 0, map.w, map.h);
+    animateLiquids(ctx, ground, t);
 
     if (showGrid) {
-      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.save();
+      ctx.clip(ground.open); // no grid over solid rock and walls
+      ctx.strokeStyle = 'rgba(0,0,0,0.16)';
       ctx.lineWidth = 1 / cam.z;
       ctx.beginPath();
       for (let x = x0; x <= x1 + 1; x++) {
@@ -283,6 +211,7 @@ export function createBoard(canvas) {
         ctx.lineTo(x1 + 1, y);
       }
       ctx.stroke();
+      ctx.restore();
     }
 
     // props (ground clutter first, tall things last)
@@ -300,6 +229,7 @@ export function createBoard(canvas) {
     }
 
     updateFog(s);
+    drawLighting(s, t);
     if (store.targeting) drawRange(s, t);
     drawTokens(s, t);
     drawFog(s, t);
@@ -316,6 +246,83 @@ export function createBoard(canvas) {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
     drawWeather(ctx, W, H, t, s.ambience?.weather);
+  }
+
+  // ---------------------------------------------------------------- painted ground cache
+  let groundCache = null;
+  function mapSignature(map, hasBg) {
+    let h = map.w * 131 + map.h + (hasBg ? 7 : 0);
+    const f = map.floor;
+    const w = map.walls;
+    for (let i = 0; i < f.length; i++) h = (Math.imul(h, 31) + f[i] * 5 + w[i]) | 0;
+    return h;
+  }
+  function groundFor(map, hasBg) {
+    const sig = mapSignature(map, hasBg);
+    if (groundCache && groundCache.sig === sig && groundCache.map === map) return groundCache;
+    // detail per square: sharp at normal zoom, and the picture stays a sensible size
+    const ppc = Math.max(32, Math.min(72, Math.floor(4200 / Math.max(map.w, map.h))));
+    const g = paintGround(map, hasBg, ppc);
+    groundCache = { ...g, sig, map, w: map.w, h: map.h };
+    return groundCache;
+  }
+
+  // ---------------------------------------------------------------- night lighting
+  const lightCanvas = document.createElement('canvas');
+  const lctx = lightCanvas.getContext('2d');
+  function drawLighting(s, t) {
+    if (s.fog?.light !== 'dark') return;
+    const cw = canvas.width;
+    const ch = canvas.height;
+    if (!cw || !ch) return;
+    if (lightCanvas.width !== cw || lightCanvas.height !== ch) {
+      lightCanvas.width = cw;
+      lightCanvas.height = ch;
+    }
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.clearRect(0, 0, cw, ch);
+    lctx.fillStyle = 'rgba(8,12,32,0.58)'; // cool moonless blue
+    lctx.fillRect(0, 0, cw, ch);
+    lctx.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, -cam.x * cam.z * dpr, -cam.y * cam.z * dpr);
+    lctx.globalCompositeOperation = 'destination-out';
+    const hole = (x, y, r, strength = 1) => {
+      const g = lctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(0,0,0,${strength})`);
+      g.addColorStop(0.55, `rgba(0,0,0,${strength * 0.75})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      lctx.fillStyle = g;
+      lctx.fillRect(x - r, y - r, r * 2, r * 2);
+    };
+    for (const l of lights) {
+      const flick = l.kind === 'lava' ? 1 : 1 + 0.05 * Math.sin(t / 90 + l.x * 3.1) + 0.03 * Math.sin(t / 47 + l.y);
+      hole(l.x + 0.5, l.y + 0.5, (l.r + 1) * flick, l.kind === 'lava' ? 0.7 : 1);
+    }
+    // heroes carry a little light of their own
+    for (const tk of Object.values(s.tokens)) {
+      if (!(tk.kind === 'pc' || tk.owner)) continue;
+      const size = tk.size || 1;
+      hole(tk.x + size / 2, tk.y + size / 2, 2.6 + size / 2, 0.85);
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(lightCanvas, 0, 0);
+    ctx.restore();
+    // warm glow on top of the lit pools
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const l of lights) {
+      if (l.kind === 'lava') continue;
+      const flick = 1 + 0.06 * Math.sin(t / 90 + l.x * 3.1) + 0.04 * Math.sin(t / 53 + l.y * 1.7);
+      const r = (l.r + 0.5) * flick;
+      const g = ctx.createRadialGradient(l.x + 0.5, l.y + 0.5, 0.1, l.x + 0.5, l.y + 0.5, r);
+      g.addColorStop(0, 'rgba(255,170,70,0.26)');
+      g.addColorStop(0.5, 'rgba(255,130,40,0.09)');
+      g.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(l.x + 0.5 - r, l.y + 0.5 - r, r * 2, r * 2);
+    }
+    ctx.restore();
   }
 
   function edge(x, y, dx, dy, color) {
@@ -723,7 +730,7 @@ export function createBoard(canvas) {
         ctx.strokeRect(r.x, r.y, r.w, r.h);
         label(`${r.w} × ${r.h}  (${r.w * FEET_PER_CELL} × ${r.h * FEET_PER_CELL} ft)`, r.x + r.w / 2, r.y - 0.4, '#ffd27a');
       } else {
-        const b = ['paint', 'erase', 'wall'].includes(store.tool) ? store.build.brush : 1;
+        const b = ['paint', 'erase', 'wall', 'scatter'].includes(store.tool) ? store.build.brush : 1;
         const off = Math.floor((b - 1) / 2);
         ctx.strokeRect(cx - off, cy - off, b, b);
       }
@@ -775,7 +782,7 @@ export function createBoard(canvas) {
 
   // ---------------------------------------------------------------- input
   let hoverToken = null;
-  const isBuildTool = (t) => ['paint', 'wall', 'door', 'erase', 'fill', 'room', 'prop'].includes(t);
+  const isBuildTool = (t) => ['paint', 'wall', 'door', 'erase', 'fill', 'room', 'prop', 'scatter'].includes(t);
 
   function tokenAt(wx, wy) {
     const s = currentScene();
@@ -1143,7 +1150,7 @@ export function createBoard(canvas) {
       undoStack.push({ kind: 'prop-add', sceneId: s.id, at: { x: cell.x, y: cell.y, type: prop.type } });
       return;
     }
-    drag = { kind: 'brush', pending: [], stroke: new Map(), removedProps: [] };
+    drag = { kind: 'brush', pending: [], stroke: new Map(), removedProps: [], scattered: [], tried: new Set() };
     continueBuild(cell);
   }
 
@@ -1172,6 +1179,8 @@ export function createBoard(canvas) {
           if (map.walls[i] === WALL.WALL) changes.push([i, 'w', 0]);
         } else if (store.tool === 'wall') {
           changes.push([i, 'w', WALL.WALL]);
+        } else if (store.tool === 'scatter') {
+          scatterAt(s, map, x, y, i);
         } else if (store.tool === 'erase') {
           if (map.walls[i]) changes.push([i, 'w', 0]);
           else if (map.floor[i]) changes.push([i, 'f', 0]);
@@ -1185,6 +1194,27 @@ export function createBoard(canvas) {
       }
     applyLocal(changes, drag.stroke);
     drag.pending.push(...changes);
+  }
+
+  // Scatter: sprinkle a random mix of objects over the brush, skipping walls, water and taken squares.
+  const SCATTER_SETS = {
+    forest: ['tree', 'tree', 'pine', 'pine', 'bush', 'bush', 'rock'],
+    rocks: ['rock', 'rock', 'boulder', 'rubble'],
+    junk: ['rubble', 'rubble', 'bones', 'barrel', 'crate'],
+    tavern: ['table', 'chair', 'chair', 'barrel'],
+  };
+  const NO_SCATTER = new Set([0, 5, 7, 11]);
+  function scatterAt(s, map, x, y, i) {
+    if (map.walls[i] || NO_SCATTER.has(map.floor[i])) return;
+    if (drag.tried.has(i)) return; // each square gets one roll per stroke
+    drag.tried.add(i);
+    if (map.props.some((p) => Math.floor(p.x) === x && Math.floor(p.y) === y)) return;
+    if (Math.random() > (store.build.scatterDensity || 0.3)) return;
+    const set = SCATTER_SETS[store.build.scatterSet] || SCATTER_SETS.forest;
+    const type = set[Math.floor(Math.random() * set.length)];
+    const prop = { type, x, y, rot: type === 'table' || type === 'chair' || type === 'crate' ? Math.floor(Math.random() * 4) * 90 : 0, scale: Math.round((0.8 + Math.random() * 0.45) * 100) / 100 };
+    drag.scattered.push(prop);
+    send('prop:add', { sceneId: s.id, prop });
   }
 
   function applyLocal(changes, stroke) {
@@ -1228,6 +1258,7 @@ export function createBoard(canvas) {
     if (stroke.size || drag.removedProps.length) {
       undoStack.push({ kind: 'paint', sceneId: s.id, before: [...stroke.values()], props: drag.removedProps });
     }
+    if (drag.scattered?.length) undoStack.push({ kind: 'props-add', sceneId: s.id, list: drag.scattered.map(({ x, y, type }) => ({ x, y, type })) });
   }
 
   function dedupe(changes, map) {
@@ -1268,6 +1299,9 @@ export function createBoard(canvas) {
     } else if (step.kind === 'prop-add') {
       const p = [...s.map.props].reverse().find((q) => q.x === step.at.x && q.y === step.at.y && q.type === step.at.type);
       if (p) send('prop:remove', { sceneId: s.id, ids: [p.id] });
+    } else if (step.kind === 'props-add') {
+      const ids = s.map.props.filter((q) => step.list.some((a) => a.x === q.x && a.y === q.y && a.type === q.type)).map((q) => q.id);
+      if (ids.length) send('prop:remove', { sceneId: s.id, ids });
     } else if (step.kind === 'replace') {
       send('map:replace', { sceneId: s.id, map: step.map });
     }
