@@ -145,7 +145,7 @@ export function viewFor(room, isGM, playerId) {
     journal: room.journals?.[playerId] || '',
     partyNotes: room.partyNotes || '',
     library: librarySummary(room, isGM),
-    ...(isGM ? { notes: room.notes || '', session: room.session || null, encounters: room.encounters || [] } : {}),
+    ...(isGM ? { notes: room.notes || '', session: room.session || null, encounters: room.encounters || [], recap: room.recap || {} } : {}),
   };
 }
 

@@ -20,6 +20,7 @@ import { castSpell, shortRest, longRest, deathSave } from '../public/js/shared/p
 import { resolveArea, concentrationCheck, startConcentration, dropConcentration, tickEffects, cleanEffects, spellDuration, tokenInCells, SAVE_ABILITIES, ABILITY_NAME } from '../public/js/shared/effects.js';
 import { templateGeom } from '../public/js/shared/areas.js';
 import { askSage } from './sage.js';
+import { writeRecap } from './recap.js';
 import { cleanPack, searchLibrary } from '../public/js/shared/packs.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
 import { ZONE_SHAPES } from '../public/js/shared/zones.js';
@@ -940,9 +941,38 @@ io.on('connection', (socket) => {
 
   socket.on('session:timer', (data) => {
     if (!requireGM()) return;
+    const was = room.session;
     room.session = data?.action === 'start' ? { startedAt: Date.now() } : null;
     touch();
     io.to(gmChan()).emit('session', room.session);
+    if (!room.session && was?.startedAt && room.recap?.auto) makeRecap(was.startedAt);
+  });
+
+  // ----- session recaps: a plain summary always; Claude's story version only if the GM turns it on -----
+  const makeRecap = async (since) => {
+    const r = room;
+    const from = since || r.lastRecap || Date.now() - 6 * 3600_000;
+    const recap = await writeRecap(r, { since: from, ai: !!r.recap?.ai });
+    if (!recap) return { error: 'Nothing has happened in chat since the last recap.' };
+    const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const h = { id: newId('h'), title: `Session recap, ${date}`, body: recap.text, img: null, shared: true, to: [], ts: Date.now(), recap: true };
+    r.handouts = [h, ...(r.handouts || [])].slice(0, 100);
+    r.lastRecap = Date.now();
+    touch();
+    sendHandouts();
+    pushChat({ from: 'narrator', name: 'Narrator', text: `📜 The session recap is ready in the Journal tab${recap.source === 'claude' ? ' (written by Claude)' : ''}.`, big: true });
+    return { ok: true, source: recap.source };
+  };
+  socket.on('recap:settings', (data) => {
+    if (!requireGM()) return;
+    room.recap = { auto: !!data?.auto, ai: !!data?.ai };
+    touch();
+    io.to(gmChan()).emit('recap', { ...room.recap, aiAvailable: brainEnabled() });
+  });
+  socket.on('recap:write', async (data, ack) => {
+    if (!requireGM()) return;
+    const r = await makeRecap(room.session?.startedAt);
+    if (typeof ack === 'function') ack(r);
   });
 
   socket.on('party:rest', (data) => {

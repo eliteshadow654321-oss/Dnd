@@ -579,6 +579,13 @@ function tableHtml() {
         ${store.session ? '<button class="btn small" data-timer="stop" style="flex:none">Stop</button>' : '<button class="btn small primary" data-timer="start" style="flex:none">Start</button>'}</div>
     </div>
     <div class="panel-box">
+      <b>Session recap</b>
+      <p class="muted" style="margin:0;font-size:12px">A summary of what happened, from the chat: fights, who fell, big rolls, spells. It goes to everyone in the Journal tab.</p>
+      <label class="check"><input type="checkbox" id="recap-auto" ${store.recap?.auto ? 'checked' : ''}/> Write one automatically when I stop the session timer</label>
+      <label class="check" title="${store.ai?.claude ? 'Claude writes it like a story. Uses this server’s AI key.' : 'This server has no AI key, so recaps are plain summaries.'}"><input type="checkbox" id="recap-ai" ${store.recap?.ai ? 'checked' : ''} ${store.ai?.claude ? '' : 'disabled'}/> Let Claude write it as a story ${store.ai?.claude ? '' : '<small class="muted">(needs an AI key on the server)</small>'}</label>
+      <div class="row"><button class="btn small" id="recap-now">📜 Write a recap now</button></div>
+    </div>
+    <div class="panel-box">
       <b>Rest the party</b>
       <div class="row"><button class="btn" data-rest="short">☕ Short rest</button><button class="btn" data-rest="long">🌙 Long rest</button></div>
       <p class="muted" style="margin:0;font-size:12px">Short rest: each hero heals a quarter of their HP. Long rest: full HP and spell uses back, and unconscious, poisoned and exhausted are cleared.</p>
@@ -590,6 +597,23 @@ function tableHtml() {
 function bindTable(panel) {
   panel.querySelectorAll('[data-timer]').forEach((b) => b.addEventListener('click', () => send('session:timer', { action: b.dataset.timer })));
   panel.querySelectorAll('[data-rest]').forEach((b) => b.addEventListener('click', () => send('party:rest', { kind: b.dataset.rest })));
+  const recapSettings = () => {
+    store.recap = { auto: $('#recap-auto').checked, ai: $('#recap-ai').checked };
+    send('recap:settings', store.recap);
+  };
+  $('#recap-auto')?.addEventListener('change', recapSettings);
+  $('#recap-ai')?.addEventListener('change', recapSettings);
+  $('#recap-now')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = 'Writing…';
+    const { request } = await import('./net.js');
+    const r = await request('recap:write', {});
+    b.disabled = false;
+    b.textContent = '📜 Write a recap now';
+    if (r?.error) toast(r.error, 'error');
+    else toast('Recap added to the Journal for everyone.', 'good');
+  });
 }
 
 function timerText() {

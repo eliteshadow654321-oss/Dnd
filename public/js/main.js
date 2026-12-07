@@ -192,6 +192,7 @@ function loadState(state, first) {
   store.journal = state.journal || '';
   store.partyNotes = state.partyNotes || '';
   store.encounters = state.encounters || [];
+  store.recap = state.recap || {};
   store.library = state.library || [];
   store.notes = state.notes || '';
   store.session = state.session || null;
@@ -632,3 +633,6 @@ const hashCode = location.hash.replace('#', '').toUpperCase();
 const savedName = LS.get('name', '');
 if (hashCode && savedName && tables[hashCode]) join(hashCode, savedName);
 else showLobby();
+socket.on('recap', (r) => {
+  store.recap = { auto: !!r.auto, ai: !!r.ai };
+});
