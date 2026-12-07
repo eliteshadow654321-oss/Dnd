@@ -2,6 +2,7 @@
 // Descriptions are short summaries in our own words. Everything is plain data plus a few
 // functions that turn builder choices into a finished token and sheet, and level it up.
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, abilityMod, profForLevel } from './sheet.js';
+import { spellByName, spellCounts } from './spells.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const skillKey = (name) => SKILLS.find((s) => s.name.toLowerCase() === name.toLowerCase())?.key;
@@ -104,7 +105,7 @@ export const CLASSES = [
     features: [[1, 'Spellcasting', 'Charisma-based spells.'], [1, 'Draconic Resilience', '+1 hp per level, and AC 13 + Dex without armor.'], [2, 'Font of Magic', 'Sorcery points to make spell slots and the other way round.'], [3, 'Metamagic', 'Twist your spells: quicken, extend, twin and more.']] },
   { key: 'warlock', name: 'Warlock', hitDie: 8, saves: ['wis', 'cha'], primary: ['cha', 'con'], skillCount: 2, skills: ['Arcana', 'Deception', 'History', 'Intimidation', 'Investigation', 'Nature', 'Religion'], caster: 'pact', spellAbility: 'cha',
     blurb: 'A wielder of magic granted by an otherworldly patron.', kits: [{ name: 'Light crossbow and leather', armor: 'leather', weapons: ['lightCrossbow', 'dagger'], gear: 'Light crossbow and 20 bolts, leather armor, two daggers, component pouch, scholar’s pack' }],
-    cantrips: ['Eldritch Blast', 'Minor Illusion'], spells: ['Hex', 'Armor of Agathys'], subclass: [1, 'The Fiend'],
+    cantrips: ['Eldritch Blast', 'Minor Illusion'], spells: ['Hellish Rebuke', 'Charm Person'], subclass: [1, 'The Fiend'],
     features: [[1, 'Otherworldly Patron (The Fiend)', 'Dark One’s Blessing: temporary hit points when you drop a foe.'], [1, 'Pact Magic', 'A few spell slots that come back on a short rest.'], [2, 'Eldritch Invocations', 'Customize your magic.'], [3, 'Pact Boon', 'Chain, blade or tome.']] },
   { key: 'wizard', name: 'Wizard', hitDie: 6, saves: ['int', 'wis'], primary: ['int', 'con'], skillCount: 2, skills: ['Arcana', 'History', 'Insight', 'Investigation', 'Medicine', 'Religion'], caster: 'full', spellAbility: 'int',
     blurb: 'A scholar of arcane magic.', kits: [{ name: 'Quarterstaff and spellbook', armor: 'none', weapons: ['quarterstaff', 'dagger'], gear: 'Quarterstaff, spellbook, component pouch, scholar’s pack' }],
@@ -228,7 +229,7 @@ export function buildCharacter(choice) {
   const attacks = kit.weapons.map((w) => weaponAttack(w, scores, prof, kit, level, cls));
   if (cls.spellAbility) {
     const sm = abilityMod(scores[cls.spellAbility]);
-    const c = (cls.cantrips || []).find((n) => CANTRIP_ATTACKS[n]);
+    const c = (Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || []).find((n) => CANTRIP_ATTACKS[n]);
     if (c) attacks.unshift({ name: c, bonus: sm + prof, damage: `${cantripDice(level)}${CANTRIP_ATTACKS[c].die}${c === 'Eldritch Blast' ? '' : ''}`, range: Math.round(CANTRIP_ATTACKS[c].range / 5) });
     const firstSlots = sheet.slots[0].max;
     if (cls.heal && firstSlots) attacks.push({ name: cls.heal, bonus: 0, damage: `1d${cls.heal === 'Healing Word' ? 4 : 8}+${Math.max(0, sm) + (cls.key === 'cleric' ? 3 : 0)}`, range: cls.heal === 'Healing Word' ? 12 : 1, kind: 'heal', uses: firstSlots, maxUses: firstSlots });
@@ -239,7 +240,9 @@ export function buildCharacter(choice) {
   const asi = ASI_LEVELS.filter((l) => l <= level).length;
   sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats, ...(asi ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 4000);
   if (cls.spellAbility) {
-    sheet.spells = [cls.cantrips?.length ? `Cantrips: ${cls.cantrips.join(', ')}` : '', cls.spells?.length ? `Spells: ${cls.spells.join(', ')}` : ''].filter(Boolean).join('\n');
+    const cantrips = Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || [];
+    const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' ? [] : cls.spells || [];
+    sheet.spellList = [...cantrips, ...spells];
   }
   sheet.inventory = `${kit.gear}. ${bg.gear}.`;
   sheet.notes = choice.notes || '';
@@ -290,9 +293,16 @@ export function levelUp(token, asi = {}) {
   if (cls.subclass?.[0] === level) changes.push(`Subclass: ${cls.subclass[1]}`);
   const slots = slotsFor(cls, level);
   if (JSON.stringify(slots.map((s) => s.max)) !== JSON.stringify((sheet.slots || []).map((s) => s.max))) changes.push('More spell slots');
+  if (cls.spellAbility) {
+    const m = abilityMod(scores[cls.spellAbility]);
+    const was = spellCounts(cls.key, level - 1, m);
+    const now = spellCounts(cls.key, level, m);
+    if (now.cantrips > was.cantrips) changes.push(`Learn ${now.cantrips - was.cantrips} more cantrip${now.cantrips - was.cantrips > 1 ? 's' : ''}`);
+    if (now.spells > was.spells && now.how === 'known') changes.push(`Learn ${now.spells - was.spells} more spell${now.spells - was.spells > 1 ? 's' : ''}`);
+  }
 
   // rebuild attacks with the new numbers, keeping any the player added by hand
-  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: 'custom', level, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true });
+  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: 'custom', level, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
   const known = new Set(rebuilt.attacks.map((a) => a.name));
   const attacks = [...rebuilt.attacks, ...(token.attacks || []).filter((a) => !known.has(a.name))].slice(0, 6);
 

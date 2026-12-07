@@ -33,6 +33,7 @@ export function blankSheet() {
     slots: Array.from({ length: 9 }, () => ({ max: 0, used: 0 })),
     spellAbility: '',
     features: '', spells: '', inventory: '', notes: '',
+    spellList: [], hitDiceUsed: 0, death: { s: 0, f: 0 }, coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
   };
 }
 
@@ -64,6 +65,15 @@ export function cleanSheet(s) {
   out.spells = text(s.spells, 4000);
   out.inventory = text(s.inventory, 4000);
   out.notes = text(s.notes, 4000);
+  // spells the character knows or has prepared (names from the spell list)
+  if (Array.isArray(s.spellList)) {
+    const seen = new Set();
+    out.spellList = s.spellList.filter((n) => typeof n === 'string' && n.trim() && n.length <= 60)
+      .map((n) => n.trim()).filter((n) => !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase())).slice(0, 120);
+  }
+  out.hitDiceUsed = int(s.hitDiceUsed, 0, out.level, 0);
+  out.death = { s: int(s.death?.s, 0, 3, 0), f: int(s.death?.f, 0, 3, 0) };
+  for (const k of Object.keys(out.coins)) out.coins[k] = int(s.coins?.[k], 0, 9_999_999, 0);
   // set by the character builder, so level-up knows the class and ancestry
   if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
   if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;

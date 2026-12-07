@@ -3,10 +3,10 @@ import { esc, modal, toast } from './util.js';
 import { ABILITIES, SKILLS, abilityMod, signed } from './shared/sheet.js';
 import {
   ANCESTRIES, CLASSES, BACKGROUNDS, STANDARD_ARRAY, POINT_COST, POINT_BUDGET, pointsSpent, rollScores, finalScores,
-  classSkillOptions, buildCharacter, ASI_LEVELS, levelUp,
+  classSkillOptions, buildCharacter, ASI_LEVELS, levelUp, slotsFor,
 } from './shared/builder.js';
+import { spellsFor, spellCounts, spellByName } from './shared/spells.js';
 
-const STEPS = ['Ancestry', 'Class', 'Abilities', 'Skills', 'Gear', 'Review'];
 const AB = ABILITIES.map((a) => a.key);
 const COLORS = ['#e8a33d', '#4fb3d9', '#9b7fe6', '#5fc77a', '#e86d6d', '#e0d15a', '#e07ac2', '#7ad1c4'];
 const skillName = (k) => SKILLS.find((s) => s.key === k)?.name || k;
@@ -21,6 +21,26 @@ export async function openBuilder(place) {
   const cls = () => CLASSES.find((c) => c.key === ch.cls);
   const anc = () => ANCESTRIES.find((a) => a.key === ch.ancestry);
   const bg = () => BACKGROUNDS.find((b) => b.key === ch.background);
+  const casts = () => !!cls()?.spellAbility && spellOptions().all.length > 0;
+  const STEPS = () => ['Ancestry', 'Class', 'Abilities', 'Skills', 'Gear', ...(casts() ? ['Spells'] : []), 'Review'];
+  // what the class can pick at this level
+  function spellOptions() {
+    const c = cls();
+    if (!c?.spellAbility) return { all: [], cantrips: [], spells: [], counts: { cantrips: 0, spells: 0 } };
+    const maxSlot = slotsFor(c, ch.level).reduce((m, sl, i) => (sl.max ? i + 1 : m), 0);
+    const mod = abilityMod(finalScores(ch)[c.spellAbility]);
+    const counts = spellCounts(c.key, ch.level, mod);
+    const cantrips = counts.cantrips ? spellsFor(c.key, 0) : [];
+    const spells = maxSlot ? spellsFor(c.key, maxSlot).filter((sp) => sp.level > 0) : [];
+    return { all: [...cantrips, ...spells], cantrips, spells, counts, maxSlot };
+  }
+  function defaultSpells() {
+    const o = spellOptions();
+    const c = cls();
+    const has = (list) => (n) => list.some((sp) => sp.name === n);
+    ch.cantripPicks = (c.cantrips || []).filter(has(o.cantrips)).slice(0, o.counts.cantrips);
+    ch.spellPicks = (c.spells || []).filter(has(o.spells)).slice(0, o.counts.spells);
+  }
 
   // suggested scores: put the best numbers where the class wants them
   const suggest = (values) => {
@@ -29,7 +49,7 @@ export async function openBuilder(place) {
     ch.base = Object.fromEntries(order.map((k, i) => [k, sorted[i]]));
   };
 
-  const ready = (i) => [!!ch.ancestry, !!ch.cls, abilitiesOk(), skillsOk(), true, true][i];
+  const ready = (i) => ({ Ancestry: !!ch.ancestry, Class: !!ch.cls, Abilities: abilitiesOk(), Skills: skillsOk() })[STEPS()[i]] ?? true;
   const abilitiesOk = () => (ch.method === 'points' ? pointsSpent(ch.base) <= POINT_BUDGET : true) && (!anc()?.choose || ch.bonusPicks.length === anc().choose.count);
   const skillsOk = () => {
     const c = cls();
@@ -38,9 +58,9 @@ export async function openBuilder(place) {
   };
 
   const html = () => {
-    const nav = `<div class="cb-steps">${STEPS.map((s, i) => `<button type="button" class="cb-step ${i === ch.step ? 'on' : ''} ${i < ch.step && ready(i) ? 'done' : ''}" data-go="${i}" ${i > 0 && !ready(i - 1) && i > ch.step ? 'disabled' : ''}><b>${i + 1}</b>${s}</button>`).join('')}</div>`;
-    const body = [ancestryStep, classStep, abilityStep, skillStep, gearStep, reviewStep][ch.step]();
-    const last = ch.step === STEPS.length - 1;
+    const nav = `<div class="cb-steps">${STEPS().map((s, i) => `<button type="button" class="cb-step ${i === ch.step ? 'on' : ''} ${i < ch.step && ready(i) ? 'done' : ''}" data-go="${i}" ${i > 0 && !ready(i - 1) && i > ch.step ? 'disabled' : ''}><b>${i + 1}</b>${s}</button>`).join('')}</div>`;
+    const body = { Ancestry: ancestryStep, Class: classStep, Abilities: abilityStep, Skills: skillStep, Gear: gearStep, Spells: spellStep, Review: reviewStep }[STEPS()[ch.step]]();
+    const last = ch.step === STEPS().length - 1;
     return `<h2>Create a character</h2>${nav}<div class="cb-body">${body}</div>
       <div class="actions"><button class="btn" value="cancel">Cancel</button><span style="flex:1"></span>
       ${ch.step ? '<button type="button" class="btn" data-go="back">Back</button>' : ''}
@@ -106,6 +126,17 @@ export async function openBuilder(place) {
       ${ch.level > 1 && ASI_LEVELS.some((l) => l <= ch.level) ? '<p class="muted">Starting above level 1: ability score increases aren’t added automatically. Raise scores on the Abilities step if you want them.</p>' : ''}`;
   }
 
+  function spellStep() {
+    const o = spellOptions();
+    if (!ch.cantripPicks) defaultSpells();
+    const pick = (sp, list, kind) => `<label class="cb-spell ${list.includes(sp.name) ? 'on' : ''}"><input type="checkbox" data-${kind}="${esc(sp.name)}" ${list.includes(sp.name) ? 'checked' : ''}/>
+      <span><b>${esc(sp.name)}</b> <small class="muted">${sp.level ? `${sp.level}${['st', 'nd', 'rd'][sp.level - 1] || 'th'} · ` : ''}${esc(sp.time)} · ${esc(sp.range)}</small><br><small>${esc(sp.text)}</small></span></label>`;
+    const how = o.counts.how === 'prepared' ? 'Pick the spells you have ready today. You can change them after every long rest on the sheet.' : o.counts.how === 'in your spellbook' ? 'These go in your spellbook. You can add more as you find them.' : 'These are the spells you know. You learn more as you level up.';
+    return `<p class="muted">${how} The suggested ones are ticked already.</p>
+      ${o.cantrips.length ? `<div class="cb-group"><b>Cantrips: pick ${o.counts.cantrips}</b> <span class="muted">(${ch.cantripPicks.length} picked) · free to cast, as often as you like</span><div class="cb-spells">${o.cantrips.map((sp) => pick(sp, ch.cantripPicks, 'cantrip')).join('')}</div></div>` : ''}
+      ${o.spells.length && o.counts.spells ? `<div class="cb-group"><b>Spells: pick ${o.counts.spells}</b> <span class="muted">(${ch.spellPicks.length} picked) · each cast uses a spell slot</span><div class="cb-spells">${o.spells.map((sp) => pick(sp, ch.spellPicks, 'spellpick')).join('')}</div></div>` : ''}`;
+  }
+
   function reviewStep() {
     let t;
     try {
@@ -121,11 +152,14 @@ export async function openBuilder(place) {
       <div class="cb-abs mini">${AB.map((k) => `<div><small>${k.toUpperCase()}</small><b>${s.abilities[k]}</b><span>${signed(abilityMod(s.abilities[k]))}</span></div>`).join('')}</div>
       <p><b>Skills:</b> ${Object.entries(s.skills).map(([k, v]) => `${skillName(k)}${v === 2 ? ' (expert)' : ''}`).join(', ')}</p>
       <p><b>Attacks:</b> ${t.attacks.map((a) => `${esc(a.name)} ${a.kind === 'heal' ? `heals ${a.damage}` : `${signed(a.bonus)}, ${a.damage}`}`).join(' · ')}</p>
-      ${s.spells ? `<p><b>Spells:</b> ${esc(s.spells).replace(/\n/g, '<br>')}</p>` : ''}
+      ${s.spellList.length ? `<p><b>Spells:</b> ${s.spellList.map((n) => `${esc(n)}${spellByName(n)?.level === 0 ? ' <small class="muted">(cantrip)</small>' : ''}`).join(', ')}</p>` : ''}
       <p class="muted">Everything is on the character sheet afterwards, where you can change it. Use “Level up” on the sheet as you go.</p></div>`;
   }
 
-  const choice = () => ({ ...ch, skills: ch.skills, extraSkills: [...ch.extraSkills, ...(ch.bgSkills || [])] });
+  const choice = () => ({
+    ...ch, skills: ch.skills, extraSkills: [...ch.extraSkills, ...(ch.bgSkills || [])],
+    ...(casts() && ch.cantripPicks ? { cantrips: ch.cantripPicks, spellPicks: ch.spellPicks } : {}),
+  });
 
   const result = await modal(html(), {
     onOpen(dlg) {
@@ -153,6 +187,8 @@ export async function openBuilder(place) {
             ch.extraSkills = [];
           } else {
             if (ch.cls !== b.dataset.pick) {
+              ch.cantripPicks = null;
+              ch.spellPicks = null;
               ch.skills = [];
               ch.expertise = [];
               ch.kit = 0;
@@ -211,13 +247,19 @@ export async function openBuilder(place) {
         else if (t.dataset.bgskill) toggle((ch.bgSkills ||= []), t.dataset.bgskill, 2);
         else if (t.dataset.expert) toggle(ch.expertise, t.dataset.expert, cls().expertise || 0);
         else if (t.dataset.kit) ch.kit = Number(t.dataset.kit);
+        else if (t.dataset.cantrip) toggle(ch.cantripPicks, t.dataset.cantrip, spellOptions().counts.cantrips);
+        else if (t.dataset.spellpick) toggle(ch.spellPicks, t.dataset.spellpick, spellOptions().counts.spells);
         else if (t.id === 'cb-bg') {
           ch.background = t.value;
           ch.bgSkills = [];
         } else if (t.id === 'cb-name') {
           ch.name = t.value;
           return;
-        } else if (t.id === 'cb-level') ch.level = Math.max(1, Math.min(20, Number(t.value) || 1));
+        } else if (t.id === 'cb-level') {
+          ch.level = Math.max(1, Math.min(20, Number(t.value) || 1));
+          ch.cantripPicks = null; // counts change with level: suggest again
+          ch.spellPicks = null;
+        }
         else return;
         rerender();
       });

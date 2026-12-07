@@ -16,6 +16,7 @@ import { brainEnabled } from './brain.js';
 import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './solo.js';
 import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
 import { cleanSheet } from '../public/js/shared/sheet.js';
+import { castSpell, shortRest, longRest, deathSave } from '../public/js/shared/play.js';
 import { askSage } from './sage.js';
 import { cleanPack, searchLibrary } from '../public/js/shared/packs.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
@@ -486,10 +487,70 @@ io.on('connection', (socket) => {
     if (!me.isGM && (t.owner !== me.playerId || s.id !== room.activeScene)) return;
     const prevHidden = t.hidden;
     Object.assign(t, cleanTokenPatch(data.patch, me.isGM));
+    if (t.hp > 0 && (t.sheet?.death?.s || t.sheet?.death?.f)) t.sheet.death = { s: 0, f: 0 };
     touch();
     emitToken(s.id, t, prevHidden);
     if (room.solo && s.id === room.activeScene && ('x' in (data.patch || {}) || 'y' in (data.patch || {}))) checkSpotted(s);
     if ('hp' in (data.patch || {}) && room.initiative.active) maybeRunAI(room, broadcast);
+  });
+
+  // ----- spells, rests and death saves: the server rolls, so everyone sees a fair result -----
+  const myCharacter = (data) => {
+    const s = room && me && scene(data?.sceneId);
+    const t = s?.tokens[data?.id];
+    if (!t || (!me.isGM && t.owner !== me.playerId)) return null;
+    if (!t.sheet) {
+      socket.emit('toast', { kind: 'error', text: 'This token has no character sheet.' });
+      return null;
+    }
+    return { s, t };
+  };
+  const applyChar = (s, t, patch) => {
+    const prevHidden = t.hidden;
+    Object.assign(t, cleanTokenPatch(patch, true));
+    if (t.hp > 0 && (t.sheet?.death?.s || t.sheet?.death?.f)) t.sheet.death = { s: 0, f: 0 };
+    touch();
+    emitToken(s.id, t, prevHidden);
+  };
+  const charSay = (t, text, extra = {}) => {
+    const who = room.players[me.playerId];
+    pushChat({ from: me.playerId, name: t.name, color: t.color || who?.color, text: `${t.name} ${text}`, gmOnly: !!t.hidden, ...extra });
+  };
+  const charRoll = (t, expr, label) => {
+    const who = room.players[me.playerId];
+    const result = roll(expr);
+    pushChat({ from: me.playerId, name: t.name, color: t.color || who?.color, label: str(label, 60), roll: result, gmOnly: !!t.hidden });
+    return result;
+  };
+
+  socket.on('char:cast', (data) => {
+    const c = myCharacter(data);
+    if (!c) return;
+    const r = castSpell(c.t, str(data?.spell, 60), Number(data?.slot) || 0);
+    if (r.error) return socket.emit('toast', { kind: 'error', text: r.error });
+    if (r.slot) applyChar(c.s, c.t, { sheet: { ...r.sheet, classKey: c.t.sheet.classKey, ancestryKey: c.t.sheet.ancestryKey, kit: c.t.sheet.kit } });
+    charSay(c.t, r.text);
+    for (const x of r.rolls) charRoll(c.t, x.expr, x.label);
+  });
+
+  socket.on('char:rest', (data) => {
+    const c = myCharacter(data);
+    if (!c) return;
+    const r = data?.kind === 'long' ? longRest(c.t) : shortRest(c.t, data?.dice, (e) => roll(e));
+    if (r.error) return socket.emit('toast', { kind: 'error', text: r.error });
+    applyChar(c.s, c.t, r.patch);
+    charSay(c.t, r.text);
+    if (c.t.hp > 0 && room.initiative.active) maybeRunAI(room, broadcast);
+  });
+
+  socket.on('char:deathsave', (data) => {
+    const c = myCharacter(data);
+    if (!c) return;
+    if (c.t.hp > 0) return socket.emit('toast', { kind: 'error', text: 'Death saves are only for characters at 0 hit points.' });
+    const result = charRoll(c.t, '1d20', 'Death save');
+    const r = deathSave(c.t, result.total);
+    applyChar(c.s, c.t, r.patch);
+    charSay(c.t, r.text);
   });
 
   socket.on('token:remove', (data) => {

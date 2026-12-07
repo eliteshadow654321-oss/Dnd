@@ -1,12 +1,64 @@
 // Character sheet: click any ability, save or skill to roll it. The math is done for you.
-import { store, canControl } from './store.js';
+import { store, canControl, on } from './store.js';
 import { send } from './net.js';
 import { $, $$, esc, modal } from './util.js';
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, derive, signed } from './shared/sheet.js';
 import { importCharacter, exportCharacter } from './shared/sheetimport.js';
 import { openLevelUp } from './builder.js';
+import { SPELLS, spellByName, spellsFor, spellCounts } from './shared/spells.js';
+import { classOf, hitDieOf, hitDiceLeft } from './shared/play.js';
+
+const LEVEL_NAME = (n) => (n ? `${n}${['st', 'nd', 'rd'][n - 1] || 'th'} level` : 'Cantrips');
+const COINS = [['pp', 'Platinum'], ['gp', 'Gold'], ['ep', 'Electrum'], ['sp', 'Silver'], ['cp', 'Copper']];
 
 let adv = '';
+
+function deathHtml(sheet, editable) {
+  const pips = (n, cls) => Array.from({ length: 3 }, (_, i) => `<i class="dpip ${cls} ${i < n ? 'on' : ''}"></i>`).join('');
+  const { s, f } = sheet.death;
+  const state = f >= 3 ? 'Dead.' : s >= 3 ? 'Stable at 0 hit points.' : 'Down at 0 hit points. Roll at the start of each turn: 10 or more passes.';
+  return `<div class="death-saves ${f >= 3 ? 'dead' : ''}"><b>Death saves</b><span>Passed ${pips(s, 'pass')}</span><span>Failed ${pips(f, 'fail')}</span>
+    <span class="muted">${state}</span>${editable && f < 3 && s < 3 ? '<button type="button" class="btn small primary" data-act="deathsave">🎲 Roll death save</button>' : ''}</div>`;
+}
+
+function spellbookHtml(sheet, editable) {
+  const cls = classOf(sheet);
+  const caster = cls && cls.caster !== 'none';
+  if (!caster && !sheet.spellList.length && !editable) return '';
+  const maxSlot = sheet.slots.reduce((m, sl, i) => (sl.max ? i + 1 : m), 0);
+  const known = sheet.spellList.map((n) => spellByName(n) || { name: n, level: -1, text: 'A spell from another source. Roll it from the dice box.' });
+  const groups = new Map();
+  for (const sp of known) {
+    const lv = Math.max(0, sp.level);
+    if (!groups.has(lv)) groups.set(lv, []);
+    groups.get(lv).push(sp);
+  }
+  const freeAt = (lv) => sheet.slots.slice(lv - 1).some((sl) => sl.used < sl.max);
+  const row = (sp) => {
+    const ok = sp.level <= 0 || freeAt(sp.level);
+    return `<div class="sb-row"><details data-name="${esc(sp.name)}"><summary><b>${esc(sp.name)}</b>${sp.time ? `<small>${esc(sp.time)} · ${esc(sp.range)}${sp.school ? ` · ${esc(sp.school)}` : ''}</small>` : ''}</summary><p>${esc(sp.text)}</p></details>
+      ${sp.level >= 0 && editable ? `<button type="button" class="btn small" data-cast="${esc(sp.name)}" ${ok ? '' : 'disabled title="No spell slots left. A rest brings them back."'}>${sp.roll ? '🎲 ' : ''}Cast</button>` : ''}
+      ${editable ? `<button type="button" class="icon-btn" data-unlearn="${esc(sp.name)}" title="Take off the list">×</button>` : ''}</div>`;
+  };
+  const levels = [...groups.keys()].sort((a, b) => a - b);
+  let hint = '';
+  if (caster && sheet.spellAbility) {
+    const c = spellCounts(cls.key, sheet.level, abilityModOf(sheet));
+    const parts = [c.cantrips ? `${c.cantrips} cantrips` : '', c.spells ? `${c.spells} spells ${c.how}` : ''].filter(Boolean);
+    if (parts.length) hint = `A level ${sheet.level} ${cls.name.toLowerCase()} gets ${parts.join(' and ')}.`;
+  }
+  const pool = (caster ? spellsFor(cls.key, Math.max(maxSlot, 0)) : SPELLS).filter((sp) => !sheet.spellList.some((n) => n.toLowerCase() === sp.name.toLowerCase()));
+  const byLv = [0, 1, 2, 3].map((lv) => [lv, pool.filter((sp) => sp.level === lv)]).filter(([, l]) => l.length);
+  return `<div class="spellbook"><h3>Spellbook ${hint ? `<small class="muted">${hint}</small>` : ''}</h3>
+    ${levels.length ? levels.map((lv) => {
+      const sl = sheet.slots[lv - 1];
+      return `<div class="sb-level"><h4>${LEVEL_NAME(lv)}${lv && sl?.max ? ` <small class="muted">${sl.max - sl.used} of ${sl.max} slots left</small>` : ''}</h4>${groups.get(lv).map(row).join('')}</div>`;
+    }).join('') : '<p class="muted">No spells yet.</p>'}
+    ${editable && byLv.length ? `<div class="sb-add"><select id="sb-pick"><option value="">Add a spell…</option>${byLv.map(([lv, l]) => `<optgroup label="${LEVEL_NAME(lv)}">${l.map((sp) => `<option>${esc(sp.name)}</option>`).join('')}</optgroup>`).join('')}</select><button type="button" class="btn small" data-act="learn">Add</button></div>` : ''}
+  </div>`;
+}
+
+const abilityModOf = (sheet) => Math.floor(((sheet.abilities[sheet.spellAbility] || 10) - 10) / 2);
 
 export async function openSheet(sceneId, token) {
   const editable = canControl(token);
@@ -14,9 +66,11 @@ export async function openSheet(sceneId, token) {
   adv = '';
   let importing = false;
   let importMsg = '';
+  let resting = false;
   const html = () => {
     const d = derive(sheet);
     const ro = editable ? '' : 'disabled';
+    const left = hitDiceLeft(sheet);
     return `<div class="sheet">
       <div class="sheet-head">
         <h2>${esc(token.name)}</h2>
@@ -31,10 +85,18 @@ export async function openSheet(sceneId, token) {
           <span title="Hit points"><b>${token.hp}/${token.maxHp}</b>HP</span>
           <span title="Speed"><b>${token.speed || 30}</b>ft</span>
           <span title="Passive Perception"><b>${d.passivePerception}</b>Passive</span>
+          <span title="Hit dice left: spend them on a short rest to heal"><b>${left}/${sheet.level}</b>d${hitDieOf(sheet)} hit dice</span>
           ${d.spellDC !== null ? `<span title="Spell save DC"><b>${d.spellDC}</b>Spell DC</span><span title="Spell attack"><b>${signed(d.spellAttack)}</b>Spell atk</span>` : ''}
         </div>
         <div class="seg sheet-adv">${[['dis', 'Disadv.'], ['', 'Normal'], ['adv', 'Adv.']].map(([k, l]) => `<button type="button" data-adv="${k}" class="${adv === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       </div>
+      ${token.hp <= 0 ? deathHtml(sheet, editable) : ''}
+      ${resting ? `<div class="sheet-import">
+        <b>Short rest</b>
+        <p class="muted">An hour of rest. Spend hit dice to heal: each one rolls a d${hitDieOf(sheet)} and adds your Constitution modifier (${signed(d.mods.con)}). You have ${left} left.${classOf(sheet)?.caster === 'pact' ? ' Your pact magic slots come back too.' : ''}</p>
+        <div class="row"><label class="mini">Hit dice to spend <input id="rest-dice" type="number" min="0" max="${left}" value="${Math.min(left, token.hp < token.maxHp ? 1 : 0)}" /></label></div>
+        <div class="row"><button type="button" class="btn" data-act="rest-cancel">Cancel</button><button type="button" class="btn primary" data-act="rest-go">Rest</button></div>
+      </div>` : ''}
       ${importing ? `<div class="sheet-import">
         <b>Bring in a character</b>
         <p class="muted">Choose a file exported from Emberhold or Foundry VTT, or paste a character from anywhere as text (ability scores, class and level, AC, HP, skills).</p>
@@ -68,14 +130,16 @@ export async function openSheet(sceneId, token) {
             <button type="button" class="sk-roll" data-roll="skill:${sk.key}"><span>${sk.name} <small>${sk.ability}</small></span><b>${signed(d.skills[sk.key])}</b></button></div>`).join('')}
         </div>
       </div>
+      ${spellbookHtml(sheet, editable)}
       <div class="sheet-text">
         <label>Features &amp; traits<textarea name="features" rows="4" ${ro}>${esc(sheet.features)}</textarea></label>
-        <label>Spells<textarea name="spells" rows="4" ${ro}>${esc(sheet.spells)}</textarea></label>
+        <label>Spell notes<textarea name="spells" rows="3" ${ro} placeholder="Anything about your magic the list above doesn’t cover">${esc(sheet.spells)}</textarea></label>
+        <div class="coins"><span>Coins</span>${COINS.map(([k, n]) => `<label title="${n} pieces">${k}<input name="coin-${k}" type="number" min="0" value="${sheet.coins[k]}" ${ro}/></label>`).join('')}</div>
         <label>Inventory<textarea name="inventory" rows="3" ${ro}>${esc(sheet.inventory)}</textarea></label>
         <label>Notes<textarea name="notes" rows="3" ${ro}>${esc(sheet.notes)}</textarea></label>
       </div>
     </div>
-    <div class="actions">${editable ? `<button type="button" class="btn" data-act="levelup" title="Go up a level, with the math done for you">⬆ Level up</button><button type="button" class="btn" data-act="import" title="From a file or pasted text">Import</button>` : ''}<button type="button" class="btn" data-act="export" title="Save this character as a file">⬇ Export</button><span style="flex:1"></span><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
+    <div class="actions">${editable ? `<button type="button" class="btn" data-act="rest-short" title="Spend hit dice to heal">☾ Short rest</button><button type="button" class="btn" data-act="rest-long" title="Hit points, spell slots and abilities all come back">☀ Long rest</button><button type="button" class="btn" data-act="levelup" title="Go up a level, with the math done for you">⬆ Level up</button><button type="button" class="btn" data-act="import" title="From a file or pasted text">Import</button>` : ''}<button type="button" class="btn" data-act="export" title="Save this character as a file">⬇ Export</button><span style="flex:1"></span><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
   };
 
   const readForm = (form) => {
@@ -90,6 +154,7 @@ export async function openSheet(sceneId, token) {
       return { max, used: Math.min(sl.used, max) };
     });
     for (const k of ['features', 'spells', 'inventory', 'notes']) sheet[k] = f.get(k) ?? sheet[k];
+    for (const [k] of COINS) if (f.has(`coin-${k}`)) sheet.coins[k] = Number(f.get(`coin-${k}`)) || 0;
     sheet = cleanSheet(sheet);
   };
 
@@ -100,16 +165,32 @@ export async function openSheet(sceneId, token) {
       const form = dlg.querySelector('form');
       const rerender = () => {
         const scroll = form.querySelector('.sheet')?.scrollTop || 0;
+        const open = new Set([...form.querySelectorAll('.sb-row details[open]')].map((x) => x.dataset.name));
         form.innerHTML = html();
+        form.querySelectorAll('.sb-row details').forEach((x) => open.has(x.dataset.name) && (x.open = true));
         form.querySelector('.sheet').scrollTop = scroll;
       };
+      const saveNow = () => send('token:update', { sceneId, id: token.id, patch: { sheet } });
+      // spells, rests and death saves come back from the table: take the numbers they change
+      const off = on('tokens', () => {
+        const fresh = store.scenes[sceneId]?.tokens[token.id];
+        if (!fresh || fresh === token) return;
+        if (editable) readForm(form);
+        const theirs = cleanSheet(fresh.sheet || blankSheet());
+        sheet.slots = theirs.slots;
+        sheet.hitDiceUsed = theirs.hitDiceUsed;
+        sheet.death = theirs.death;
+        token = fresh;
+        rerender();
+      });
+      dlg.addEventListener('close', off, { once: true });
       form.addEventListener('change', async (e) => {
         if (e.target.id === 'import-file') {
           const file = e.target.files[0];
           if (file) form.querySelector('#import-text').value = (await file.text()).slice(0, 2_000_000);
           return;
         }
-        if (e.target.id === 'import-text') return;
+        if (e.target.id === 'import-text' || e.target.id === 'rest-dice' || e.target.id === 'sb-pick') return;
         if (!editable || e.target.matches('textarea')) return;
         readForm(form);
         rerender();
@@ -123,6 +204,11 @@ export async function openSheet(sceneId, token) {
           return;
         }
         if (b.dataset.roll) return roll(token, sheet, b.dataset.roll);
+        if (b.dataset.cast && editable) {
+          readForm(form);
+          saveNow();
+          return send('char:cast', { sceneId, id: token.id, spell: b.dataset.cast });
+        }
         if (b.dataset.act === 'export') return download(token, sheet);
         if (!editable) return;
         if (b.dataset.act === 'levelup') {
@@ -138,6 +224,40 @@ export async function openSheet(sceneId, token) {
             } else Object.assign(token, { sheet });
             setTimeout(() => openSheet(sceneId, token), 60);
           }, 60);
+          return;
+        }
+        if (b.dataset.act === 'deathsave') return send('char:deathsave', { sceneId, id: token.id });
+        if (b.dataset.act === 'rest-short' || b.dataset.act === 'rest-cancel') {
+          readForm(form);
+          resting = b.dataset.act === 'rest-short';
+          importing = false;
+          rerender();
+          return;
+        }
+        if (b.dataset.act === 'rest-go' || b.dataset.act === 'rest-long') {
+          const dice = Number(form.querySelector('#rest-dice')?.value) || 0;
+          readForm(form);
+          saveNow();
+          resting = false;
+          send('char:rest', { sceneId, id: token.id, kind: b.dataset.act === 'rest-long' ? 'long' : 'short', dice });
+          rerender();
+          return;
+        }
+        if (b.dataset.act === 'learn') {
+          const name = form.querySelector('#sb-pick')?.value;
+          readForm(form);
+          if (name && !sheet.spellList.includes(name)) {
+            sheet.spellList = [...sheet.spellList, name];
+            saveNow();
+          }
+          rerender();
+          return;
+        }
+        if (b.dataset.unlearn) {
+          readForm(form);
+          sheet.spellList = sheet.spellList.filter((n) => n !== b.dataset.unlearn);
+          saveNow();
+          rerender();
           return;
         }
         if (b.dataset.act === 'import' || b.dataset.act === 'import-cancel') {

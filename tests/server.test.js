@@ -353,3 +353,53 @@ test('library: GM imports a pack, players see it only when shared, monsters and 
   assert.match((await rolled).text, /Swamp Smells/);
   [gm, pl, p2].forEach((s) => s.close());
 });
+
+test('spells, rests and death saves: the server rolls and keeps the sheet honest', async () => {
+  const { buildCharacter } = await import('../public/js/shared/builder.js');
+  const { gm, pl, p2, sceneId } = await table();
+  const hero = buildCharacter({ cls: 'cleric', ancestry: 'human', background: 'custom', level: 3, base: { str: 13, dex: 10, con: 14, int: 8, wis: 15, cha: 12 }, skills: ['medicine', 'religion'] });
+  const added = next(pl, 'token:upsert');
+  pl.emit('token:add', { sceneId, token: { ...hero, x: 2, y: 2 } });
+  const { token } = await added;
+  assert.ok(token.sheet.spellList.includes('Cure Wounds'));
+
+  // casting spends a slot and posts the spell and its dice to chat
+  const chat = [];
+  pl.on('chat:new', (m) => chat.push(m));
+  let up = next(pl, 'token:upsert');
+  pl.emit('char:cast', { sceneId, id: token.id, spell: 'Cure Wounds' });
+  assert.equal((await up).token.sheet.slots[0].used, 1);
+  await wait(80);
+  assert.ok(chat.some((m) => /casts Cure Wounds with a 1st-level slot/.test(m.text || '')));
+  assert.ok(chat.some((m) => m.roll && m.label === 'Cure Wounds: healing'));
+
+  // someone else can't cast for you; spells off the list are refused
+  const err = next(p2, 'toast');
+  p2.emit('char:cast', { sceneId, id: token.id, spell: 'Cure Wounds' });
+  await Promise.race([err, wait(150)]);
+  const toast = next(pl, 'toast');
+  pl.emit('char:cast', { sceneId, id: token.id, spell: 'Fireball' });
+  assert.match((await toast).text, /isn’t|not/);
+
+  // drop to 0 and roll death saves
+  pl.emit('token:update', { sceneId, id: token.id, patch: { hp: 0 } });
+  await next(pl, 'token:upsert');
+  up = next(pl, 'token:upsert');
+  pl.emit('char:deathsave', { sceneId, id: token.id });
+  const after = (await up).token;
+  const d = after.sheet.death;
+  assert.ok(after.hp === 1 || d.s + d.f >= 1);
+
+  // short rest spends a hit die; long rest puts everything back
+  up = next(pl, 'token:upsert');
+  pl.emit('char:rest', { sceneId, id: token.id, kind: 'short', dice: 1 });
+  const rested = (await up).token;
+  assert.equal(rested.sheet.hitDiceUsed, 1);
+  up = next(pl, 'token:upsert');
+  pl.emit('char:rest', { sceneId, id: token.id, kind: 'long' });
+  const fresh = (await up).token;
+  assert.equal(fresh.hp, fresh.maxHp);
+  assert.equal(fresh.sheet.slots[0].used, 0);
+  assert.deepEqual(fresh.sheet.death, { s: 0, f: 0 });
+  [gm, pl, p2].forEach((s) => s.close());
+});
