@@ -1,0 +1,15 @@
+# One-click setup on Render (render.com). See HOSTING.md for the step-by-step guide.
+services:
+  - type: web
+    name: emberhold
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Paste the connection string from your free Neon database here, so tables survive restarts.
+      - key: DATABASE_URL
+        sync: false
