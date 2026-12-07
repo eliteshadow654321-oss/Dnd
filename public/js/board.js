@@ -3,6 +3,11 @@ import { store, emit, on, currentScene, canControl } from './store.js';
 import { send, request } from './net.js';
 import { terrainTile, terrainColor, wallTexture, PROP_ART, cellHash } from './textures.js';
 import { autoWall, idx, inBounds, WALL } from './shared/map.js';
+import { visibleCells, viewersOf, litCells, lightsOf, tokenVisible } from './shared/vision.js';
+import { drawWeather } from './ambience.js';
+import { zoneOpts } from './toolopts.js';
+import { ZONE_THEMES } from './shared/zones.js';
+import { templateGeom, CONE_HALF } from './shared/areas.js';
 
 const FEET_PER_CELL = 5;
 // which ground types blend into which: higher spills over lower
@@ -32,6 +37,117 @@ export function createBoard(canvas) {
   const display = new Map(); // token id -> {x,y} for smooth movement
   const undoStack = [];
   let showGrid = true;
+  const bubbles = new Map(); // token id -> { text, t0, ms, typing }
+  const touches = new Map(); // active touch pointers, for pinch zoom
+  let pinch = null;
+
+  // ---------------------------------------------------------------- fog of war state
+  const fogCanvas = document.createElement('canvas');
+  const fogCtx = fogCanvas.getContext('2d');
+  let fogDirty = true;
+  let fogKey = '';
+  let seen = null; // Uint8Array of cells the party sees right now
+  let lit = null;
+  let lights = [];
+  let pendingExplore = new Set();
+  let exploreTimer = null;
+  const markFog = () => (fogDirty = true);
+  for (const evt of ['tokens', 'map', 'fog', 'state', 'scene-view', 'map-paint', 'fog-preview']) on(evt, markFog);
+
+  /** Players (and a GM previewing) see the fog; the GM normally sees through it. */
+  // in solo play you're the GM, but the dungeon should still be a mystery
+  const playerView = () => !store.isGM || store.fogPreview || store.ai.solo;
+  const fogActive = (s) => s?.fog && s.fog.mode !== 'off';
+
+  function updateFog(s) {
+    const key = `${s.id}:${s.map.w}x${s.map.h}`;
+    if (!fogDirty && key === fogKey) return;
+    fogDirty = false;
+    fogKey = key;
+    const map = s.map;
+    const fog = s.fog;
+    lights = lightsOf(map);
+    lit = fog?.light === 'dark' ? litCells(map, lights) : null;
+    seen = null;
+    if (!fogActive(s)) return;
+    if (fog.mode === 'vision') {
+      seen = visibleCells(map, viewersOf(Object.values(s.tokens)), fog.light, lit);
+      // share newly seen squares with the table, so the party keeps one explored map
+      if (s.id === store.activeScene) {
+        const arr = fog.explored.split('');
+        let changed = false;
+        for (let i = 0; i < seen.length; i++) {
+          if (seen[i] && arr[i] !== '1') {
+            arr[i] = '1';
+            pendingExplore.add(i);
+            changed = true;
+          }
+        }
+        if (changed) {
+          fog.explored = arr.join('');
+          clearTimeout(exploreTimer);
+          exploreTimer = setTimeout(() => {
+            send('fog:explore', { sceneId: s.id, cells: [...pendingExplore] });
+            pendingExplore = new Set();
+          }, 150);
+        }
+      }
+    }
+    // paint the mask: one pixel per square, scaled up smoothly for soft edges
+    fogCanvas.width = map.w;
+    fogCanvas.height = map.h;
+    const img = fogCtx.createImageData(map.w, map.h);
+    const ex = fog.explored;
+    for (let i = 0; i < map.w * map.h; i++) {
+      let a;
+      if (fog.mode === 'manual') a = ex[i] === '1' ? 0 : 1;
+      else if (seen[i]) a = lit && !lit[i] ? 0.22 : 0;
+      else a = ex[i] === '1' ? 0.62 : 1;
+      img.data[i * 4] = 6;
+      img.data[i * 4 + 1] = 7;
+      img.data[i * 4 + 2] = 11;
+      img.data[i * 4 + 3] = Math.round(a * 255);
+    }
+    fogCtx.putImageData(img, 0, 0);
+  }
+
+  /** Can this viewer see that token right now? (GMs always can, unless previewing.) */
+  function tokenShown(s, tk) {
+    if (!playerView() || !fogActive(s)) return true;
+    if (tk.owner === store.playerId || viewersOf([tk]).length) return true;
+    if (s.fog.mode === 'vision') return !!seen && tokenVisible(s.map, seen, tk);
+    const size = Math.max(1, Math.round(tk.size || 1));
+    for (let oy = 0; oy < size; oy++)
+      for (let ox = 0; ox < size; ox++) if (s.fog.explored[(tk.y + oy) * s.map.w + tk.x + ox] === '1') return true;
+    return false;
+  }
+
+  function drawFog(s, t) {
+    if (!fogActive(s)) return;
+    const map = s.map;
+    // warm, flickering light pools in dark places
+    if (s.fog.light === 'dark') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const l of lights) {
+        if (l.kind === 'lava') continue;
+        const flick = 1 + 0.06 * Math.sin(t / 90 + l.x * 3.1) + 0.04 * Math.sin(t / 53 + l.y * 1.7);
+        const r = (l.r + 0.5) * flick;
+        const g = ctx.createRadialGradient(l.x + 0.5, l.y + 0.5, 0.1, l.x + 0.5, l.y + 0.5, r);
+        g.addColorStop(0, 'rgba(255,170,70,0.28)');
+        g.addColorStop(0.5, 'rgba(255,130,40,0.10)');
+        g.addColorStop(1, 'rgba(255,120,40,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(l.x + 0.5 - r, l.y + 0.5 - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = playerView() ? 1 : 0.42;
+    ctx.drawImage(fogCanvas, 0, 0, map.w, map.h);
+    ctx.restore();
+  }
 
   // ---------------------------------------------------------------- camera
   function resize() {
@@ -183,9 +299,14 @@ export function createBoard(canvas) {
       ctx.restore();
     }
 
+    updateFog(s);
     if (store.targeting) drawRange(s, t);
     drawTokens(s, t);
+    drawFog(s, t);
+    drawDrawings(s, t);
+    drawZones(s, t);
     drawOverlays(map, t);
+    drawBubbles(s);
 
     // gentle vignette for atmosphere
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -194,6 +315,7 @@ export function createBoard(canvas) {
     g.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+    drawWeather(ctx, W, H, t, s.ambience?.weather);
   }
 
   function edge(x, y, dx, dy, color) {
@@ -290,7 +412,7 @@ export function createBoard(canvas) {
   }
 
   function drawTokens(s, t) {
-    const list = Object.values(s.tokens).sort((a, b) => (b.size || 1) - (a.size || 1));
+    const list = Object.values(s.tokens).filter((tk) => tokenShown(s, tk)).sort((a, b) => (b.size || 1) - (a.size || 1));
     const activeTurn = store.initiative.active ? store.initiative.entries[store.initiative.turn]?.tokenId : null;
     for (const tk of list) {
       const p = tokenPos(tk);
@@ -389,6 +511,186 @@ export function createBoard(canvas) {
     }
   }
 
+  // ---------------------------------------------------------------- drawings & spell templates
+  function drawDrawings(s, t) {
+    const list = [...(s.drawings || [])];
+    if (drag?.kind === 'draw' && drag.pts.length > 1) list.push({ kind: 'free', pts: drag.pts, color: drawColor(), width: 0.08, preview: true });
+    if (drag?.kind === 'template') list.push({ kind: store.template, a: drag.a, b: drag.b, color: drawColor(), template: true, preview: true });
+    for (const d of list) {
+      ctx.save();
+      if (d.kind === 'free') {
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = d.width || 0.08;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.shadowColor = 'rgba(0,0,0,0.6)';
+        ctx.shadowBlur = 4;
+        ctx.beginPath();
+        d.pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.stroke();
+      } else {
+        const g = templateGeom(d, s.map);
+        if (g.len < 1) {
+          ctx.restore();
+          continue;
+        }
+        const pulse = d.preview ? 0.06 * Math.sin(t / 200) : 0;
+        ctx.fillStyle = hexA(d.color, 0.2 + pulse);
+        for (const i of g.cells) ctx.fillRect(i % s.map.w, Math.floor(i / s.map.w), 1, 1);
+        ctx.strokeStyle = hexA(d.color, 0.95);
+        ctx.lineWidth = 0.06;
+        ctx.setLineDash(d.preview ? [0.2, 0.12] : []);
+        ctx.beginPath();
+        if (g.kind === 'circle') ctx.arc(g.a.x, g.a.y, g.len, 0, Math.PI * 2);
+        else if (g.kind === 'cone') {
+          ctx.moveTo(g.a.x, g.a.y);
+          ctx.arc(g.a.x, g.a.y, g.len, g.ang - CONE_HALF, g.ang + CONE_HALF);
+          ctx.closePath();
+        } else if (g.kind === 'line') {
+          const nx = -Math.sin(g.ang) * 0.5;
+          const ny = Math.cos(g.ang) * 0.5;
+          const ex = g.a.x + Math.cos(g.ang) * g.len;
+          const ey = g.a.y + Math.sin(g.ang) * g.len;
+          ctx.moveTo(g.a.x + nx, g.a.y + ny);
+          ctx.lineTo(ex + nx, ey + ny);
+          ctx.lineTo(ex - nx, ey - ny);
+          ctx.lineTo(g.a.x - nx, g.a.y - ny);
+          ctx.closePath();
+        } else if (g.kind === 'square') ctx.rect(g.box.x, g.box.y, g.box.w, g.box.h);
+        ctx.stroke();
+        if (d.preview) {
+          // ring every creature caught in the area
+          for (const tk of Object.values(s.tokens)) {
+            if (!tokenShown(s, tk) || !tokenInCells(tk, g.cells, s.map)) continue;
+            const size = tk.size || 1;
+            ctx.strokeStyle = hexA(d.color, 0.9);
+            ctx.setLineDash([]);
+            ctx.lineWidth = 0.07;
+            ctx.beginPath();
+            ctx.arc(tk.x + size / 2, tk.y + size / 2, size * 0.45 + 0.1, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          const caught = Object.values(s.tokens).filter((tk) => tokenShown(s, tk) && tokenInCells(tk, g.cells, s.map)).length;
+          const what = { circle: 'radius', cone: 'cone', line: 'line', square: 'cube' }[g.kind];
+          label(`${g.len * FEET_PER_CELL} ft ${what}${caught ? ` · ${caught} caught` : ''}`, g.a.x, g.a.y - 0.8, d.color);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawZones(s, t) {
+    if (!store.isGM || store.fogPreview) return;
+    const list = [...(s.zones || [])];
+    if (drag?.kind === 'zone') list.push({ ...drag.shape, color: ZONE_THEMES[zoneOpts.theme].color, name: `${ZONE_THEMES[zoneOpts.theme].label} · ${zoneOpts.count} people`, preview: true });
+    for (const z of list) {
+      ctx.save();
+      ctx.strokeStyle = hexA(z.color, store.tool === 'zone' || z.preview ? 0.95 : 0.45);
+      ctx.fillStyle = hexA(z.color, z.preview ? 0.12 : 0.05);
+      ctx.lineWidth = 0.06;
+      ctx.setLineDash([0.3, 0.18]);
+      ctx.lineDashOffset = -t / 400;
+      ctx.beginPath();
+      let top = null;
+      if (z.shape === 'rect') {
+        const x = Math.min(z.a.x, z.b.x);
+        const y = Math.min(z.a.y, z.b.y);
+        ctx.rect(x, y, Math.abs(z.b.x - z.a.x), Math.abs(z.b.y - z.a.y));
+        top = { x: x + Math.abs(z.b.x - z.a.x) / 2, y };
+      } else if (z.shape === 'circle') {
+        const r = Math.hypot(z.b.x - z.a.x, z.b.y - z.a.y);
+        ctx.arc(z.a.x, z.a.y, r, 0, Math.PI * 2);
+        top = { x: z.a.x, y: z.a.y - r };
+      } else if (z.pts?.length) {
+        z.pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        if (!z.preview) ctx.closePath();
+        const minY = Math.min(...z.pts.map((p) => p.y));
+        top = { x: z.pts.reduce((a, p) => a + p.x, 0) / z.pts.length, y: minY };
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (top && (store.tool === 'zone' || z.preview)) label(`${z.preview ? '' : '⌂ '}${z.name}`, top.x, top.y - 0.35, z.color);
+    }
+  }
+
+  function wrap(text, max = 34) {
+    const words = String(text).split(/\s+/);
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+      if ((line + ' ' + w).trim().length > max && line) {
+        lines.push(line);
+        line = w;
+      } else line = (line + ' ' + w).trim();
+    }
+    if (line) lines.push(line);
+    if (lines.length > 5) return [...lines.slice(0, 5).slice(0, 4), `${lines[4].slice(0, max - 1)}…`];
+    return lines;
+  }
+
+  function drawBubbles(s) {
+    const now = performance.now();
+    for (const [id, b] of bubbles) {
+      const tk = s.tokens[id];
+      if (!tk || now - b.t0 > b.ms) {
+        bubbles.delete(id);
+        continue;
+      }
+      if (!tokenShown(s, tk)) continue;
+      const p = tokenPos(tk);
+      const size = tk.size || 1;
+      const sx = (p.x + size / 2 - cam.x) * cam.z;
+      const sy = (p.y - cam.y) * cam.z - 6;
+      const fade = Math.min(1, (b.ms - (now - b.t0)) / 400, (now - b.t0) / 150);
+      const lines = b.typing ? ['…'] : wrap(b.text);
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.font = `${b.bark ? 'italic ' : ''}500 12.5px Inter, system-ui, sans-serif`;
+      const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 18;
+      const h = lines.length * 16 + 10;
+      const x = sx - w / 2;
+      const y = sy - h - 8;
+      ctx.fillStyle = b.speaker ? 'rgba(40,52,74,0.95)' : 'rgba(250,244,230,0.97)';
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 9);
+      ctx.moveTo(sx - 6, y + h);
+      ctx.lineTo(sx, y + h + 8);
+      ctx.lineTo(sx + 6, y + h);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = b.speaker ? '#e8eefc' : '#2a2118';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      lines.forEach((l, k) => ctx.fillText(l, sx, y + 6 + k * 16));
+      ctx.restore();
+    }
+  }
+
+  function drawColor() {
+    return store.drawColor || store.players[store.playerId]?.color || '#ffd27a';
+  }
+
+  const snapCorner = (p) => ({ x: Math.round(p.x), y: Math.round(p.y) });
+
+  function drawingAt(s, wx, wy) {
+    const list = [...(s.drawings || [])].reverse();
+    for (const d of list) {
+      if (!store.isGM && d.owner !== store.playerId) continue;
+      if (d.kind === 'free') {
+        if (d.pts.some((p) => Math.hypot(p.x - wx, p.y - wy) < 0.35)) return d;
+      } else {
+        const g = templateGeom(d, s.map);
+        const i = Math.floor(wy) * s.map.w + Math.floor(wx);
+        if (g.cells.includes(i)) return d;
+      }
+    }
+    return null;
+  }
+
   function label(text, x, y, color = '#fff') {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -425,6 +727,13 @@ export function createBoard(canvas) {
         const off = Math.floor((b - 1) / 2);
         ctx.strokeRect(cx - off, cy - off, b, b);
       }
+    }
+    if (store.isGM && store.tool === 'fog' && pointer.inside) {
+      const b = store.fogBrush.size;
+      const off = Math.floor((b - 1) / 2);
+      ctx.strokeStyle = store.fogBrush.reveal ? 'rgba(160,220,255,0.9)' : 'rgba(40,40,60,0.95)';
+      ctx.lineWidth = 2 / cam.z;
+      ctx.strokeRect(Math.floor(pointer.wx) - off, Math.floor(pointer.wy) - off, b, b);
     }
     // ruler
     if (drag?.kind === 'ruler' || drag?.kind === 'token') {
@@ -471,7 +780,7 @@ export function createBoard(canvas) {
   function tokenAt(wx, wy) {
     const s = currentScene();
     if (!s) return null;
-    const list = Object.values(s.tokens).sort((a, b) => (a.size || 1) - (b.size || 1));
+    const list = Object.values(s.tokens).filter((tk) => tokenShown(s, tk)).sort((a, b) => (a.size || 1) - (b.size || 1));
     for (const tk of list) {
       const size = tk.size || 1;
       const cx = tk.x + size / 2;
@@ -485,6 +794,23 @@ export function createBoard(canvas) {
 
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2) {
+        // second finger: switch to pinch-zoom and two-finger pan
+        if (drag?.kind === 'token') {
+          const d = display.get(drag.id);
+          if (d) Object.assign(d, drag.origin);
+          drag = null;
+        } else if (drag) endDrag();
+        const [p1, p2] = [...touches.values()];
+        const r = canvas.getBoundingClientRect();
+        const mid = { x: (p1.x + p2.x) / 2 - r.left, y: (p1.y + p2.y) / 2 - r.top };
+        pinch = { dist: Math.hypot(p1.x - p2.x, p1.y - p2.y), world: toWorld(mid.x, mid.y), z: cam.z };
+        return;
+      }
+      if (touches.size > 2) return;
+    }
     updatePointer(e);
     const w = { x: pointer.wx, y: pointer.wy };
     const cell = { x: Math.floor(w.x), y: Math.floor(w.y) };
@@ -503,6 +829,25 @@ export function createBoard(canvas) {
     }
     if (tool === 'ruler') {
       drag = { kind: 'ruler', start: cell, end: cell };
+      return;
+    }
+    if (tool === 'draw') {
+      drag = { kind: 'draw', pts: [{ x: w.x, y: w.y }], at: w };
+      return;
+    }
+    if (tool === 'template') {
+      const a = store.template === 'square' ? snapCorner(w) : snapCorner(w);
+      drag = { kind: 'template', a, b: { ...a }, at: w };
+      return;
+    }
+    if (tool === 'zone' && store.isGM) {
+      const shape = zoneOpts.shape === 'lasso' ? { shape: 'lasso', pts: [{ x: w.x, y: w.y }] } : { shape: zoneOpts.shape, a: { x: Math.round(w.x), y: Math.round(w.y) }, b: { x: Math.round(w.x), y: Math.round(w.y) } };
+      drag = { kind: 'zone', shape };
+      return;
+    }
+    if (tool === 'fog' && store.isGM) {
+      drag = { kind: 'fog', cells: new Set() };
+      paintFog(s, cell);
       return;
     }
     if (store.isGM && isBuildTool(tool)) {
@@ -539,6 +884,18 @@ export function createBoard(canvas) {
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && touches.size >= 2) {
+        const [p1, p2] = [...touches.values()];
+        const r = canvas.getBoundingClientRect();
+        const mid = { x: (p1.x + p2.x) / 2 - r.left, y: (p1.y + p2.y) / 2 - r.top };
+        cam.z = Math.max(10, Math.min(200, pinch.z * (Math.hypot(p1.x - p2.x, p1.y - p2.y) / Math.max(1, pinch.dist))));
+        cam.x = pinch.world.x - mid.x / cam.z;
+        cam.y = pinch.world.y - mid.y / cam.z;
+        return;
+      }
+    }
     updatePointer(e);
     if (!drag) {
       const tk = tokenAt(pointer.wx, pointer.wy);
@@ -557,6 +914,18 @@ export function createBoard(canvas) {
     }
     const cell = { x: Math.floor(pointer.wx), y: Math.floor(pointer.wy) };
     if (drag.kind === 'ruler') drag.end = cell;
+    else if (drag.kind === 'draw') {
+      const last = drag.pts[drag.pts.length - 1];
+      if (Math.hypot(pointer.wx - last.x, pointer.wy - last.y) > 0.08 && drag.pts.length < 800) drag.pts.push({ x: pointer.wx, y: pointer.wy });
+    } else if (drag.kind === 'template') drag.b = { x: pointer.wx, y: pointer.wy };
+    else if (drag.kind === 'zone') {
+      const z = drag.shape;
+      if (z.shape === 'lasso') {
+        const last = z.pts[z.pts.length - 1];
+        if (Math.hypot(pointer.wx - last.x, pointer.wy - last.y) > 0.3 && z.pts.length < 400) z.pts.push({ x: pointer.wx, y: pointer.wy });
+      } else z.b = { x: Math.round(pointer.wx), y: Math.round(pointer.wy) };
+    }
+    else if (drag.kind === 'fog') paintFog(currentScene(), cell);
     else if (drag.kind === 'token') {
       const d = display.get(drag.id);
       d.x = pointer.wx - drag.grab.x;
@@ -578,12 +947,63 @@ export function createBoard(canvas) {
         emit('tokens');
       }
     } else if (drag.kind === 'brush' || drag.kind === 'room') finishBuild();
+    else if (drag.kind === 'draw' && s) {
+      const len = drag.pts.reduce((sum, p, k) => (k ? sum + Math.hypot(p.x - drag.pts[k - 1].x, p.y - drag.pts[k - 1].y) : 0), 0);
+      if (len > 0.3) send('draw:add', { sceneId: s.id, drawing: { kind: 'free', pts: drag.pts, color: drawColor(), width: 0.08 } });
+      else removeDrawingAt(s, drag.at);
+    } else if (drag.kind === 'template' && s) {
+      const g = templateGeom({ kind: store.template, a: drag.a, b: drag.b }, s.map);
+      if (g.len >= 1) send('draw:add', { sceneId: s.id, drawing: { kind: store.template, a: drag.a, b: drag.b, color: drawColor(), template: true } });
+      else removeDrawingAt(s, drag.at);
+    } else if (drag.kind === 'zone' && s) {
+      const z = drag.shape;
+      const big = z.shape === 'lasso' ? z.pts.length >= 4 : Math.max(Math.abs(z.b.x - z.a.x), Math.abs(z.b.y - z.a.y)) >= 1;
+      if (big) {
+        request('zone:create', { sceneId: s.id, ...z, theme: zoneOpts.theme, count: zoneOpts.count }).then((res) => {
+          if (res?.error) emit('toast', { text: res.error, kind: 'error' });
+          else if (res?.ok) emit('toast', { text: `${res.count} ${res.count === 1 ? 'person' : 'people'} now wander that zone.`, kind: 'good' });
+        });
+      } else emit('hint', 'Drag on the map to mark out the zone.');
+    } else if (drag.kind === 'fog' && s && drag.cells.size) {
+      send('fog:set', { sceneId: s.id, cells: [...drag.cells], value: store.fogBrush.reveal });
+    }
     else if (drag.pan && drag.clickSelect && !drag.moved) select(null);
     drag = null;
     canvas.style.cursor = cursorFor(store.tool);
   };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  const liftFinger = (e) => {
+    touches.delete(e.pointerId);
+    if (pinch) {
+      if (touches.size < 2) pinch = null;
+      drag = null;
+      return;
+    }
+    endDrag();
+  };
+  canvas.addEventListener('pointerup', liftFinger);
+  canvas.addEventListener('pointercancel', liftFinger);
+
+  function removeDrawingAt(s, at) {
+    const d = at && drawingAt(s, at.x, at.y);
+    if (d) send('draw:remove', { sceneId: s.id, ids: [d.id] });
+  }
+
+  function paintFog(s, cell) {
+    if (!s?.fog) return;
+    const b = store.fogBrush.size;
+    const off = Math.floor((b - 1) / 2);
+    const arr = s.fog.explored.split('');
+    const v = store.fogBrush.reveal ? '1' : '0';
+    for (let y = cell.y - off; y < cell.y - off + b; y++)
+      for (let x = cell.x - off; x < cell.x - off + b; x++) {
+        if (!inBounds(s.map, x, y)) continue;
+        const i = idx(s.map, x, y);
+        drag.cells.add(i);
+        arr[i] = v;
+      }
+    s.fog.explored = arr.join('');
+    fogDirty = true;
+  }
   canvas.addEventListener('pointerleave', () => (pointer.inside = false));
 
   canvas.addEventListener('dblclick', (e) => {
@@ -593,6 +1013,11 @@ export function createBoard(canvas) {
     const x = Math.floor(pointer.wx);
     const y = Math.floor(pointer.wy);
     if (!inBounds(s.map, x, y)) return;
+    const tk = tokenAt(pointer.wx, pointer.wy);
+    if (tk?.kind === 'npc') {
+      emit('talk', tk.id);
+      return;
+    }
     const i = idx(s.map, x, y);
     if (s.map.walls[i] === WALL.DOOR || s.map.walls[i] === WALL.DOOR_OPEN) {
       send('door:toggle', { sceneId: s.id, i });
@@ -876,6 +1301,13 @@ export function createBoard(canvas) {
     forgetToken(id) {
       display.delete(id);
     },
+    say(id, text, opts = {}) {
+      if (!id) return;
+      const ms = opts.typing ? 30000 : Math.min(14000, 3500 + String(text).length * 55);
+      // when someone answers, the line they're answering steps aside
+      if (!opts.typing && !opts.speaker && !opts.bark) for (const [k, b] of bubbles) if (b.speaker) bubbles.delete(k);
+      bubbles.set(id, { text, t0: performance.now(), ms, ...opts });
+    },
   };
 }
 
@@ -898,4 +1330,10 @@ export function conditionColor(c) {
 function hexA(hex, a) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function tokenInCells(tk, cells, map) {
+  const size = Math.max(1, Math.round(tk.size || 1));
+  for (let oy = 0; oy < size; oy++) for (let ox = 0; ox < size; ox++) if (cells.includes((tk.y + oy) * map.w + tk.x + ox)) return true;
+  return false;
 }

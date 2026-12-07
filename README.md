@@ -23,6 +23,15 @@ A virtual tabletop for D&D that runs in your browser. Make a battle map in one c
   - *Handouts:* write letters, clues and pictures ahead of time and reveal them when the moment comes; they pop up on every player's screen and stay in their Handouts list.
   - *Table:* session timer, short and long rests for the party, and a conditions cheat sheet.
 - **Measuring and pings.** Ruler shows distance in feet. Ping a spot for everyone (GM can shift-click to pull everyone's view there).
+- **Fog of war and lighting.** Free, built in, and on by default in solo play. "Heroes' sight" reveals what the party's tokens can see: walls and closed doors throw real shadows, and places you've been stay dimly remembered. In dark scenes heroes see only torch- and fire-lit areas plus as far as their darkvision (set per token). Or reveal the map by hand with the fog brush. The GM sees through the fog, with a "See as players" preview.
+- **Drawing and spell areas.** Freehand drawing for everyone (works with touch and pens). Spell areas (circle, cone, line, cube) snap to the grid, light up the squares they cover by the 5e rules, and show how many creatures are caught.
+- **Character sheets.** Abilities, saves, skills with proficiency and expertise, spell slots you tick off, features, spells and inventory. Click anything to roll it (with advantage or disadvantage). The math is done for you. Solo heroes come with sheets filled in.
+- **Voice chat.** Click "Join voice" to talk to your table, no Discord needed. Mute button, and a green ring shows who's speaking.
+- **Weather and ambient sound.** Rain, storm (with lightning and thunder), snow, fog, embers and ash over the map. Ambient soundscapes (dungeon, cave, rain, storm, wind, forest, tavern, fire, waves) are generated in the browser, so there's nothing to download or license. The GM sets them per scene; each player switches sound on and sets their own volume.
+- **Rules Sage.** Click "📖 Rules" or type `/ask how does grappling work?` and get a short, plain answer from the 5e SRD. Only you see it (use `/askall` to share). With a Claude key it answers anything; without one it answers from built-in rule notes.
+- **Zones with living NPCs.** The GM draws a zone (rectangle, circle or freehand) and picks who lives there: townsfolk, market, tavern crowd, guards, temple, camp or shady folk. NPCs appear, wander inside the zone without ever leaving it, mutter to themselves when heroes pass, and talk back when a player double-clicks one. Each has a name, a job, a look, a manner, a rumor and a secret (only the GM sees the secret). With a Claude key they hold real in-character conversations and remember what was said; without one they answer with built-in lines.
+- **Whispers.** `/w Name message` sends a private message.
+- **Phones and tablets.** Pinch to zoom, two fingers to pan, and a compact layout for small screens.
 
 ## Running it
 
@@ -37,15 +46,21 @@ Then open http://localhost:3000. Create a table, click **Invite players**, and s
 
 Settings (optional): `PORT` (default 3000) and `DATA_DIR` (default `./data`).
 
-### Smarter monsters with Claude (optional)
+### Claude-powered extras (optional)
 
-Monsters work out of the box with the built-in tactics engine. If the server has Anthropic credentials, Claude also picks each monster's move from the legal options and gives it a line of in-character narration. Sign in once with `ant auth login` on the machine running the server, or set `ANTHROPIC_API_KEY`. If Claude is slow or unavailable, the built-in AI takes over for that turn, so the game never stalls. `AI_BRAIN=off` turns it off, and `AI_PACE_MS` changes how fast AI turns play out (default 650).
+Everything works without AI. If the server has Anthropic credentials, Claude also picks each monster's move from the legal options and gives it a line of in-character narration, answers rules questions in the Rules Sage, and voices the NPCs in zones. Sign in once with `ant auth login` on the machine running the server, or set `ANTHROPIC_API_KEY`. If Claude is slow or unavailable, the built-in versions take over, so the game never stalls. `AI_BRAIN=off` turns it off, and `AI_PACE_MS` changes how fast AI turns play out (default 650).
+
+### Voice chat on strict networks
+
+Voice connects players' browsers directly, using a public STUN server to find each other. That works for most home connections. If someone sits behind a very strict office or school network, add a TURN server: set `ICE_SERVERS` to a JSON list, for example `[{"urls":"turn:turn.example.com:3478","username":"u","credential":"p"}]`. Voice needs the site to be served over https (or from localhost).
 
 ## Keyboard shortcuts
 
 | Key | What it does |
 | --- | --- |
 | V / R / P | Move, Measure, Ping |
+| D / T | Draw, Spell areas |
+| H / Z | Fog brush, Zones (GM) |
 | B | Open the map builder (GM) |
 | G / F | Toggle grid, fit map to screen |
 | Space + drag, right-drag | Pan the map |
@@ -57,17 +72,16 @@ Monsters work out of the box with the built-in tactics engine. If the server has
 
 ## Coming next
 
-1. Dynamic lighting and fog of war (walls and doors already block sight in the data model)
-2. Ambient sound and weather effects (rain, snow, fog, embers)
-3. A built-in AI helper for rules questions
-4. Voice chat at the table
-5. Spells with saving throws and areas, and opportunity attacks
+1. Spells that roll saving throws for everyone inside an area
+2. Opportunity attacks and reactions in AI combat
+3. Importing characters from a file
+4. Video for players who want faces as well as voices
 
 ## Developing
 
 ```bash
 npm run dev   # restarts the server when files change
-npm test      # dice, map generators, combat AI, and server tests
+npm test      # dice, maps, combat AI, fog of war, areas, sheets, zones, and server tests
 ```
 
-The server is Node + Express + Socket.IO (`server/`). The client is plain JavaScript modules with an HTML canvas, no build step (`public/`). Code shared by both — dice, map model, generators, the combat engine and AI (`combat.js`), and the creature list (`bestiary.js`) — lives in `public/js/shared/`. Live AI turns run in `server/ai.js`, the optional Claude brain is `server/brain.js`, and solo dungeons come from `server/solo.js`.
+The server is Node + Express + Socket.IO (`server/`). The client is plain JavaScript modules with an HTML canvas, no build step (`public/`). Code shared by both — dice, map model, generators, the combat engine and AI (`combat.js`), and the creature list (`bestiary.js`) — lives in `public/js/shared/`. Live AI turns run in `server/ai.js`, the optional Claude brain is `server/brain.js`, solo dungeons come from `server/solo.js`, the Rules Sage is `server/sage.js`, and zone NPCs live in `server/zones.js`. Fog of war (`vision.js`), spell areas (`areas.js`), sheets (`sheet.js`), rules notes (`rules.js`) and zone shapes (`zones.js`) are shared; voice is `public/js/voice.js` and weather and sound are `public/js/ambience.js`.

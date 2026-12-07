@@ -5,8 +5,12 @@ import { $, $$, esc, toast, modal } from './util.js';
 import { npc, names, loot, rumor, hook, rateEncounter, CR_XP, crLabel, CONDITIONS_HELP } from './shared/tables.js';
 import { MONSTERS } from './shared/bestiary.js';
 import { placeToken } from './sidebar.js';
+import { SOUND_LABELS, WEATHER_LABELS } from './ambience.js';
+import { ZONE_THEMES } from './shared/zones.js';
+import { setTool } from './main.js';
 
 const SECTIONS = [
+  ['mood', '🌧 Atmosphere'],
   ['tools', '🎲 Generators'],
   ['encounter', '⚔️ Encounter'],
   ['monsters', '📖 Monsters'],
@@ -14,7 +18,7 @@ const SECTIONS = [
   ['handouts', '📜 Handouts'],
   ['table', '🛠 Table'],
 ];
-let section = 'tools';
+let section = 'mood';
 let board;
 let results = []; // generator output cards
 let nameKind = 'people';
@@ -40,6 +44,7 @@ export function initGmTools(b) {
   });
   on('tokens', () => store.isGM && section === 'encounter' && renderPartyLine());
   on('session', renderTimer);
+  for (const evt of ['fog', 'ambience', 'zones', 'scene-view']) on(evt, () => store.isGM && section === 'mood' && render());
   setInterval(renderTimer, 20_000);
   $('#handouts-btn').addEventListener('click', showHandoutList);
 }
@@ -50,14 +55,14 @@ function render() {
   if (!panel) return;
   const scroll = panel.scrollTop;
   panel.innerHTML = `<div class="gm-nav">${SECTIONS.map(([k, label]) => `<button class="chip ${k === section ? 'on' : ''}" data-sec="${k}">${label}</button>`).join('')}</div>
-    <div class="gm-body">${({ tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, table: tableHtml })[section]()}</div>`;
+    <div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, table: tableHtml })[section]()}</div>`;
   panel.querySelectorAll('[data-sec]').forEach((b) =>
     b.addEventListener('click', () => {
       section = b.dataset.sec;
       render();
     }),
   );
-  ({ tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, table: bindTable })[section](panel);
+  ({ mood: bindMood, tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, table: bindTable })[section](panel);
   panel.scrollTop = scroll;
 }
 
@@ -68,6 +73,69 @@ function onSeg(panel, id, fn) {
   panel.querySelector(`#${id}`)?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]');
     if (b) fn(b.dataset.v);
+  });
+}
+
+// ---------------------------------------------------------------- atmosphere: fog, light, weather, sound, zones
+function moodHtml() {
+  const sc = currentScene();
+  if (!sc) return '';
+  const fog = sc.fog || { mode: 'off', light: 'day' };
+  const amb = sc.ambience || { weather: 'none', sound: 'none' };
+  const zones = sc.zones || [];
+  const npcCount = (z) => Object.values(sc.tokens).filter((t) => t.zoneId === z.id).length;
+  return `
+    <div class="panel-box">
+      <h3>Fog of war</h3>
+      <p class="muted">Hide the map until the heroes explore it. “Heroes’ sight” reveals what their tokens can see, and walls block the view.</p>
+      ${seg('fog-mode', [['off', 'Off'], ['manual', 'Reveal by hand'], ['vision', 'Heroes’ sight']], fog.mode)}
+      <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+        ${seg('fog-light', [['day', '☀️ Daylight'], ['dark', '🌑 Darkness']], fog.light)}
+      </div>
+      <p class="muted" style="margin-top:6px">${fog.light === 'dark' ? 'In darkness heroes see only lit areas (torches, campfires) and as far as their darkvision.' : 'In daylight heroes see everything that isn’t behind a wall.'}</p>
+      ${fog.mode !== 'off' ? `<div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn small" data-mood="brush">🖌 Fog brush</button>
+        <button class="btn small" data-mood="reveal">Reveal all</button>
+        <button class="btn small" data-mood="reset">Hide all</button>
+        <label class="mini"><input type="checkbox" id="fog-preview" ${store.fogPreview ? 'checked' : ''}/> See as players</label>
+      </div>` : ''}
+    </div>
+    <div class="panel-box">
+      <h3>Weather</h3>
+      <div class="chips">${Object.entries(WEATHER_LABELS).map(([k, l]) => `<button class="chip ${amb.weather === k ? 'on' : ''}" data-weather="${k}">${l}</button>`).join('')}</div>
+      <h3 style="margin-top:12px">Ambient sound</h3>
+      <div class="chips">${Object.entries(SOUND_LABELS).map(([k, l]) => `<button class="chip ${amb.sound === k ? 'on' : ''}" data-sound="${k}">${l}</button>`).join('')}</div>
+      <p class="muted" style="margin-top:6px">Everyone hears it once they switch on 🔊 Sound at the top.</p>
+    </div>
+    <div class="panel-box">
+      <h3>Zones</h3>
+      <p class="muted">Draw an area and it fills with NPCs who wander inside it and never leave. Players double-click one to talk. ${store.ai?.claude ? 'They answer with Claude, in character.' : 'They answer with built-in lines (add a Claude key for real conversations).'}</p>
+      <button class="btn small primary" data-mood="zone">⌂ Draw a zone</button>
+      <ul class="zone-list">${zones.map((z) => `<li><span class="dot" style="background:${z.color}"></span><b>${esc(z.name)}</b><span class="muted">${npcCount(z)} people · ${esc(ZONE_THEMES[z.theme]?.label || '')}</span>
+        <button class="btn small" data-zone-keep="${z.id}" title="Keep the people, stop the wandering">Free them</button><button class="btn small danger" data-zone-del="${z.id}">Remove</button></li>`).join('') || '<li class="muted">No zones on this scene yet.</li>'}</ul>
+    </div>`;
+}
+
+function bindMood(panel) {
+  const sc = currentScene();
+  if (!sc) return;
+  onSeg(panel, 'fog-mode', (mode) => send('fog:config', { sceneId: sc.id, mode }));
+  onSeg(panel, 'fog-light', (light) => send('fog:config', { sceneId: sc.id, light }));
+  panel.querySelector('#fog-preview')?.addEventListener('change', (e) => {
+    store.fogPreview = e.target.checked;
+    emit('fog-preview');
+  });
+  panel.querySelector('.gm-body').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.weather) send('ambience:set', { sceneId: sc.id, weather: b.dataset.weather });
+    else if (b.dataset.sound) send('ambience:set', { sceneId: sc.id, sound: b.dataset.sound });
+    else if (b.dataset.mood === 'reveal') send('fog:config', { sceneId: sc.id, revealAll: true });
+    else if (b.dataset.mood === 'reset') send('fog:config', { sceneId: sc.id, reset: true });
+    else if (b.dataset.mood === 'brush') setTool('fog');
+    else if (b.dataset.mood === 'zone') setTool('zone');
+    else if (b.dataset.zoneDel) send('zone:remove', { sceneId: sc.id, id: b.dataset.zoneDel });
+    else if (b.dataset.zoneKeep) send('zone:remove', { sceneId: sc.id, id: b.dataset.zoneKeep, keepNpcs: true });
   });
 }
 

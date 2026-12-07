@@ -20,6 +20,11 @@ export const store = {
   session: null,
   targeting: null, // { attackerId, attackIndex, range }
   tool: 'select',
+  template: 'circle', // spell area shape
+  drawColor: null,
+  fogBrush: { reveal: true, size: 3 },
+  fogPreview: false, // GM: see the map the way players do
+  voice: { on: false, roster: [], speaking: new Set() },
   build: { terrain: 1, brush: 1, prop: 'tree', mode: 'paint' },
 };
 

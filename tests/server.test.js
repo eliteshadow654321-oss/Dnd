@@ -14,7 +14,7 @@ let dataDir;
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emberhold-'));
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: dataDir }, stdio: 'pipe' });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: dataDir, AI_BRAIN: 'off', WANDER_MS: '100' }, stdio: 'pipe' });
   await new Promise((resolve, reject) => {
     proc.stdout.on('data', (d) => String(d).includes('running') && resolve());
     proc.on('exit', reject);
@@ -119,4 +119,142 @@ test('solo adventure: heroes, monsters, range checks, and the simulator', async 
   const sim = await call(s, 'sim:run', { runs: 20 });
   assert.ok(sim.runs >= 20 && ['Easy', 'Medium', 'Hard', 'Deadly'].includes(sim.verdict));
   s.close();
+});
+
+async function table() {
+  const gm = await connect();
+  const created = await call(gm, 'table:create', { name: 'Feature table' });
+  const gmJoin = await call(gm, 'table:join', { code: created.code, name: 'GM', playerId: 'gm-f', gmKey: created.gmKey });
+  const pl = await connect();
+  const plJoin = await call(pl, 'table:join', { code: created.code, name: 'Robin', playerId: 'p-f' });
+  const p2 = await connect();
+  await call(p2, 'table:join', { code: created.code, name: 'Sam', playerId: 'p-g' });
+  return { gm, pl, p2, sceneId: gmJoin.state.activeScene, plJoin, code: created.code };
+}
+
+test('fog of war: GM turns it on, the party shares what it has explored', async () => {
+  const { gm, pl, p2, sceneId, plJoin, code } = await table();
+  assert.equal(plJoin.state.scenes[sceneId].fog.mode, 'off');
+  const cfg = next(pl, 'fog:config');
+  gm.emit('fog:config', { sceneId, mode: 'vision', light: 'dark' });
+  const { fog } = await cfg;
+  assert.equal(fog.mode, 'vision');
+  assert.equal(fog.light, 'dark', 'the starting dungeon is dark');
+  const cells = next(p2, 'fog:cells');
+  pl.emit('fog:explore', { sceneId, cells: [0, 1, 2] });
+  assert.deepEqual((await cells).cells, [0, 1, 2]);
+  // players can't use the GM's hide brush
+  pl.emit('fog:set', { sceneId, cells: [0], value: false });
+  pl.emit('fog:config', { sceneId, mode: 'off' });
+  await wait(100);
+  const again = await call(p2, 'table:join', { code, name: 'Sam', playerId: 'p-g' });
+  const f = again.state.scenes[sceneId].fog;
+  assert.equal(f.mode, 'vision', 'players cannot turn fog off');
+  assert.equal(f.explored.slice(0, 3), '111', 'explored squares are remembered, and players cannot hide them');
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('drawings: everyone sees them, only the owner or GM can erase', async () => {
+  const { gm, pl, p2, sceneId } = await table();
+  const seen = next(p2, 'draw:add');
+  pl.emit('draw:add', { sceneId, drawing: { kind: 'circle', a: { x: 5, y: 5 }, b: { x: 8, y: 5 }, template: true, color: '#ff0000' } });
+  const { drawing } = await seen;
+  assert.equal(drawing.owner, 'p-f');
+  let removed = false;
+  pl.once('draw:remove', () => (removed = true));
+  p2.emit('draw:remove', { sceneId, ids: [drawing.id] });
+  await wait(150);
+  assert.equal(removed, false, 'someone else cannot erase it');
+  const gone = next(pl, 'draw:remove');
+  gm.emit('draw:remove', { sceneId, ids: [drawing.id] });
+  assert.deepEqual((await gone).ids, [drawing.id]);
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('whispers reach only the two people talking', async () => {
+  const { gm, pl, p2 } = await table();
+  let gmGot = false;
+  gm.on('chat:new', (m) => m.text === 'psst' && (gmGot = true));
+  const got = next(p2, 'chat:new');
+  pl.emit('chat', { text: 'psst', to: 'p-g' });
+  const m = await got;
+  assert.equal(m.text, 'psst');
+  assert.equal(m.toName, 'Sam');
+  await wait(150);
+  assert.equal(gmGot, false);
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('rules sage answers privately from the built-in notes', async () => {
+  const { gm, pl, p2 } = await table();
+  let otherGot = false;
+  p2.on('chat:new', (m) => m.from === 'sage' && (otherGot = true));
+  const answer = next(pl, 'chat:new');
+  const ack = await call(pl, 'rules:ask', { question: 'How does grappling work?' });
+  assert.ok(ack.ok);
+  const m = await answer;
+  assert.equal(m.from, 'sage');
+  assert.match(m.text, /Athletics/);
+  await wait(100);
+  assert.equal(otherGot, false);
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('weather and sound are set by the GM for everyone', async () => {
+  const { gm, pl, p2, sceneId } = await table();
+  const got = next(pl, 'ambience');
+  gm.emit('ambience:set', { sceneId, weather: 'storm', sound: 'rain' });
+  assert.deepEqual((await got).ambience, { weather: 'storm', sound: 'rain' });
+  let changed = false;
+  gm.once('ambience', () => (changed = true));
+  pl.emit('ambience:set', { sceneId, weather: 'snow' });
+  await wait(100);
+  assert.equal(changed, false);
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('zones: NPCs appear, wander, keep their secrets from players, and talk back', async () => {
+  const { gm, pl, p2, sceneId } = await table();
+  const upserts = [];
+  pl.on('token:upsert', (e) => upserts.push(e.token));
+  const zoneMade = next(gm, 'zone:upsert');
+  const res = await call(gm, 'zone:create', { sceneId, shape: 'rect', a: { x: 0, y: 0 }, b: { x: 32, y: 22 }, count: 3, theme: 'tavern' });
+  assert.ok(res.ok, res.error);
+  await wait(600);
+  const npcs = upserts.filter((t) => t.kind === 'npc');
+  assert.ok(npcs.length >= 3);
+  assert.ok(npcs.every((t) => !('persona' in t)), 'players never see NPC secrets');
+  assert.ok(upserts.length > 3, 'they wander around');
+  const said = new Promise((resolve) => pl.on('npc:say', (e) => e.id === npcs[0].id && !e.bark && resolve(e)));
+  const ack = await call(pl, 'npc:talk', { sceneId, id: npcs[0].id, text: 'Heard any rumors?' });
+  assert.ok(ack.ok, ack.error);
+  const reply = await said;
+  assert.ok(reply.text.length > 5);
+  const { zone } = await zoneMade;
+  const removed = new Set();
+  pl.on('token:remove', (e) => removed.add(e.id));
+  gm.emit('zone:remove', { sceneId, id: zone.id });
+  await wait(200);
+  assert.ok(npcs.every((t) => removed.has(t.id)), 'removing a zone takes its people with it');
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('voice chat: the server passes connection messages between people on voice', async () => {
+  const { gm, pl, p2 } = await table();
+  const a = await call(pl, 'voice:join', {});
+  assert.ok(a.ok && a.iceServers.length);
+  const b = await call(p2, 'voice:join', {});
+  assert.equal(b.peers.length, 1);
+  assert.equal(b.peers[0].id, a.self);
+  const relayed = next(pl, 'voice:signal');
+  p2.emit('voice:signal', { to: a.self, data: { sdp: { type: 'offer', sdp: 'v=0' } } });
+  const msg = await relayed;
+  assert.equal(msg.from, b.self);
+  // someone not on voice can't be signalled
+  let gmGot = false;
+  gm.on('voice:signal', () => (gmGot = true));
+  p2.emit('voice:signal', { to: gm.id, data: { sdp: { type: 'offer', sdp: 'v=0' } } });
+  await wait(100);
+  assert.equal(gmGot, false);
+  [gm, pl, p2].forEach((s) => s.close());
 });

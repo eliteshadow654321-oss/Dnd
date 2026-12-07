@@ -84,7 +84,26 @@ function initDice() {
       const [expr, ...label] = m[2].split(/\s+#\s*|\s+for\s+/i);
       send('roll', { expr, label: label.join(' '), secret: /^g/i.test(m[1]) });
     } else if (/^\/(help|\?)$/i.test(text)) {
-      renderChatMessage({ from: 'system', name: 'Table', ts: Date.now(), text: 'Rolls: /r 1d20+5 · /r 2d20kh1 (advantage) · /r 4d6dl1 (drop lowest) · /gr 1d20 (secret to GM) · add "for Attack" to label it.' }, true);
+      renderChatMessage({ from: 'system', name: 'Table', ts: Date.now(), text: 'Rolls: /r 1d20+5 · /r 2d20kh1 (advantage) · /r 4d6dl1 (drop lowest) · /gr 1d20 (secret to GM) · add "for Attack" to label it. Rules: /ask how does grappling work? (only you see the answer) · /askall … (everyone sees it). Whisper: /w Name message.' }, true);
+    } else if (/^\/ask(all)?\s+/i.test(text)) {
+      const share = /^\/askall/i.test(text);
+      const question = text.replace(/^\/ask(all)?\s+/i, '');
+      request('rules:ask', { question, share }).then((res) => {
+        if (res?.error) toast(res.error, 'error');
+        else showThinking();
+      });
+    } else if (/^\/(w|whisper)\s+/i.test(text)) {
+      const rest = text.replace(/^\/(w|whisper)\s+/i, '');
+      // match the longest player name at the start
+      const target = Object.values(store.players).filter((p) => p.id !== store.playerId)
+        .sort((a, b) => b.name.length - a.name.length)
+        .find((p) => rest.toLowerCase().startsWith(p.name.toLowerCase()));
+      if (!target) {
+        toast('Whisper to whom? Type /w then their name, then your message.', 'error');
+        return;
+      }
+      const msg = rest.slice(target.name.length).trim();
+      if (msg) send('chat', { text: msg, to: target.id });
     } else {
       send('chat', { text });
     }
@@ -100,8 +119,22 @@ function renderChat() {
   }
 }
 
+function showThinking() {
+  const log = $('#chat-log');
+  log.querySelector('.msg.thinking')?.remove();
+  const div = document.createElement('div');
+  div.className = 'msg sage thinking';
+  div.innerHTML = '<span class="who">📖 Rules Sage</span><div class="dots"><i></i><i></i><i></i></div>';
+  log.append(div);
+  log.scrollTop = log.scrollHeight;
+  setTimeout(() => div.remove(), 30000);
+}
+
+const rich = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\s)\*([^*\n]+)\*(?=\s|$|[.,!?])/g, '$1<i>$2</i>').replace(/\n/g, '<br>');
+
 export function renderChatMessage(m, fresh) {
   const log = $('#chat-log');
+  if (m.from === 'sage') log.querySelector('.msg.thinking')?.remove();
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   const div = document.createElement('div');
   if (m.from === 'system') {
@@ -121,9 +154,17 @@ export function renderChatMessage(m, fresh) {
       });
       div.append(b);
     }
+  } else if (m.from === 'sage') {
+    div.className = 'msg sage';
+    div.innerHTML = `<span class="who">📖 Rules Sage</span>${m.to ? '<span class="secret-tag">only you</span>' : ''}<span class="time">${timeAgo(m.ts)}</span>
+      <div class="q">${esc(m.askedBy)} asked: “${esc(m.question)}”</div><div class="a">${rich(m.text)}</div>${m.source === 'notes' ? '<div class="src">From the built-in rules notes</div>' : ''}`;
+  } else if (m.from === 'npc') {
+    div.className = 'msg npc';
+    div.innerHTML = `<span class="who" style="color:${m.color || 'var(--ember-2)'}">💬 ${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span><div>${rich(m.text)}</div>`;
   } else {
-    div.className = 'msg';
-    const head = `<span class="who" style="color:${m.color || 'var(--text)'}">${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span>${m.gmOnly ? '<span class="secret-tag">secret</span>' : ''}`;
+    div.className = `msg ${m.to ? 'whisper' : ''}`;
+    const tag = m.to ? `<span class="secret-tag">${m.from === store.playerId ? `whisper to ${esc(m.toName)}` : 'whispers to you'}</span>` : m.toNpc ? `<span class="secret-tag npc-tag">to ${esc(m.toNpc)}</span>` : '';
+    const head = `<span class="who" style="color:${m.color || 'var(--text)'}">${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span>${m.gmOnly ? '<span class="secret-tag">secret</span>' : ''}${tag}`;
     if (m.roll && 'hit' in m) div.innerHTML = head + attackHtml(m);
     else if (m.roll) div.innerHTML = head + rollHtml(m.roll, m.label);
     else div.innerHTML = `${head}<div>${esc(m.text)}</div>`;
@@ -191,7 +232,7 @@ function renderParty() {
   const item = (t) => `<div class="list-item ${store.selected === t.id ? 'sel' : ''}" data-token="${t.id}">
       ${tokenDot(t)}
       <div class="grow"><div class="title">${esc(t.name)}${t.hidden ? ' <span class="muted">(hidden)</span>' : ''}</div>
-      <div class="sub">${canControl(t) ? `HP ${t.hp}/${t.maxHp} · AC ${t.ac}` : esc(store.players[t.owner]?.name || (t.kind === 'pc' ? 'Player character' : 'Creature'))}</div></div></div>`;
+      <div class="sub">${canControl(t) ? `HP ${t.hp}/${t.maxHp} · AC ${t.ac}` : esc(store.players[t.owner]?.name || (t.kind === 'pc' ? 'Player character' : t.kind === 'npc' ? 'NPC · double-click to talk' : 'Creature'))}</div></div></div>`;
   const section = (title, list) => (list.length ? `<div class="section-title">${title}</div><div class="list">${list.map(item).join('')}</div>` : '');
   panel.innerHTML = `
     <button class="btn primary" id="add-token-btn">＋ ${store.isGM ? 'Add a token' : 'Add my character'}</button>
@@ -271,7 +312,10 @@ export async function tokenForm(existing) {
           ${[['pc', 'Player character'], ['npc', 'NPC'], ['monster', 'Monster']].map(([v, n]) => `<option value="${v}" ${t.kind === v ? 'selected' : ''}>${n}</option>`).join('')}
         </select></label>` : '<span></span>'}
       </div>
-      <label>Speed (ft)<input name="speed" type="number" value="${t.speed ?? 30}" min="0" max="120" step="5" /></label>
+      <div class="grid2">
+        <label>Speed (ft)<input name="speed" type="number" value="${t.speed ?? 30}" min="0" max="120" step="5" /></label>
+        <label title="How far this token sees in the dark (darkvision or a carried torch). Used by fog of war.">Sees in the dark (ft)<input name="sight" type="number" value="${t.sight ?? 60}" min="0" max="300" step="5" /></label>
+      </div>
       <label>Attacks <span class="muted" style="font-weight:400">name · to-hit bonus · damage · reach/range in ft</span>
         <div style="display:grid;gap:6px" id="atk-rows">${[0, 1, 2].map((k) => {
           const a = (t.attacks || [])[k] || {};
@@ -312,6 +356,7 @@ export async function tokenForm(existing) {
     name: f.get('name'), maxHp, ac: Number(f.get('ac')) || 0, initMod: Number(f.get('initMod')) || 0,
     size: Number(f.get('size')) || 1, color, img,
     speed: Number(f.get('speed')) || 30,
+    sight: Number(f.get('sight')) || 0,
     attacks: [0, 1, 2].map((k) => {
       const name = (f.get(`an${k}`) || '').trim();
       const damage = (f.get(`ad${k}`) || '').trim().split(' ').join('');

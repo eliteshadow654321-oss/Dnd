@@ -14,8 +14,13 @@ import { HEROES } from '../public/js/shared/bestiary.js';
 import { maybeRunAI, advanceTurn } from './ai.js';
 import { brainEnabled } from './brain.js';
 import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './solo.js';
+import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
+import { cleanSheet } from '../public/js/shared/sheet.js';
+import { askSage } from './sage.js';
+import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
+import { ZONE_SHAPES } from '../public/js/shared/zones.js';
 import {
-  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage,
+  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken,
 } from './rooms.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -77,6 +82,8 @@ function cleanTokenPatch(patch, isGM) {
   if ('initMod' in patch) out.initMod = Math.round(num(patch.initMod, -10, 20));
   if ('speed' in patch) out.speed = Math.round(num(patch.speed, 0, 120, 30) / 5) * 5;
   if ('attacks' in patch && Array.isArray(patch.attacks)) out.attacks = patch.attacks.slice(0, 6).map(cleanAttack).filter(Boolean);
+  if ('sight' in patch) out.sight = Math.round(num(patch.sight, 0, 300, 60) / 5) * 5;
+  if ('sheet' in patch) out.sheet = patch.sheet === null ? null : cleanSheet(patch.sheet);
   if (isGM) {
     if ('owner' in patch) out.owner = typeof patch.owner === 'string' ? patch.owner.slice(0, 40) : null;
     if ('hidden' in patch) out.hidden = !!patch.hidden;
@@ -118,6 +125,35 @@ function newToken(data, isGM, playerId) {
 }
 
 
+const darkGenerator = (g) => g === 'dungeon' || g === 'cave';
+
+// Voice chat connects browsers directly. A STUN server helps them find each other;
+// set ICE_SERVERS (JSON) to add a TURN server for very strict networks.
+let ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+try {
+  if (process.env.ICE_SERVERS) ICE_SERVERS = JSON.parse(process.env.ICE_SERVERS);
+} catch {
+  console.warn('ICE_SERVERS is not valid JSON; using the default STUN server.');
+}
+
+const DRAW_KINDS = ['free', 'line', 'circle', 'cone', 'square'];
+function cleanDrawing(d) {
+  if (!d || !DRAW_KINDS.includes(d.kind)) return null;
+  const pt = (p) => (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)) ? { x: num(p.x, -10, 200), y: num(p.y, -10, 200) } : null);
+  const out = { kind: d.kind, color: color(d.color, '#ffd27a'), template: !!d.template };
+  if (d.kind === 'free') {
+    if (!Array.isArray(d.pts)) return null;
+    out.pts = d.pts.slice(0, 800).map(pt).filter(Boolean).map((p) => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 }));
+    if (out.pts.length < 2) return null;
+    out.width = num(d.width, 0.03, 1, 0.08);
+  } else {
+    out.a = pt(d.a);
+    out.b = pt(d.b);
+    if (!out.a || !out.b) return null;
+  }
+  return out;
+}
+
 // ---------- broadcasting helpers (shared by players' actions and the AI) ----------
 const gmChanOf = (room) => `${room.code}:gm`;
 const playerChanOf = (room) => `${room.code}:players`;
@@ -133,7 +169,7 @@ function emitTokenFor(room, sceneId, token, prevHidden = token.hidden) {
   if (sceneId !== room.activeScene) return;
   if (token.hidden) {
     if (!prevHidden) io.to(playerChanOf(room)).emit('token:remove', { sceneId, id: token.id });
-  } else io.to(playerChanOf(room)).emit('token:upsert', { sceneId, token });
+  } else io.to(playerChanOf(room)).emit('token:upsert', { sceneId, token: publicToken(token) });
 }
 
 function pushChatFor(room, msg) {
@@ -188,6 +224,21 @@ function checkSpottedFor(room, scene) {
 
 const broadcast = { emitScoped: emitScopedFor, emitToken: emitTokenFor, pushChat: pushChatFor, sendInitiative: sendInitiativeFor };
 
+// ---------- zone NPCs wander on their own ----------
+const WANDER_MS = Number(process.env.WANDER_MS) || 1600;
+setInterval(() => {
+  for (const room of loadedRooms()) {
+    if (!io.sockets.adapter.rooms.get(room.code)?.size) continue;
+    const s = room.scenes[room.activeScene];
+    if (!s?.zones?.length) continue;
+    const inFight = new Set(room.initiative.active ? room.initiative.entries.map((e) => e.tokenId) : []);
+    const { moved, barks } = wanderTick(s, Date.now(), inFight);
+    for (const t of moved) emitTokenFor(room, s.id, t);
+    for (const b of barks) io.to(room.code).emit('npc:say', { sceneId: s.id, id: b.id, text: b.text, bark: true });
+    if (moved.length) save(room);
+  }
+}, WANDER_MS).unref();
+
 // ---------- realtime ----------
 io.on('connection', (socket) => {
   let room = null;
@@ -223,6 +274,8 @@ io.on('connection', (socket) => {
     s.name = 'The Forgotten Halls';
     s.map = built.map;
     s.tokens = built.tokens;
+    s.fog = cleanFog({ mode: 'vision', light: 'dark' }, s.map);
+    s.ambience = cleanAmbience({ sound: 'dungeon' });
     r.solo = true;
     r.ai = { enemies: true, party: false };
     r.chat.push({ id: newId('m'), ts: Date.now(), from: 'narrator', name: 'Narrator', big: true,
@@ -264,7 +317,9 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    if (room) sendPlayers();
+    if (!room) return;
+    if (socket.data.voice) leaveVoice();
+    sendPlayers();
   });
 
   // ----- scenes (GM only) -----
@@ -276,7 +331,7 @@ io.on('connection', (socket) => {
     } catch {
       map = createMap(30, 20, 3);
     }
-    const s = createScene(str(data?.name, 40) || 'New scene', map);
+    const s = createScene(str(data?.name, 40) || 'New scene', map, { light: darkGenerator(data?.generator) ? 'dark' : 'day' });
     room.scenes[s.id] = s;
     room.sceneOrder.push(s.id);
     touch();
@@ -326,6 +381,7 @@ io.on('connection', (socket) => {
       applied.push([i, layer, v]);
     }
     if (!applied.length) return;
+    refreshZones(s);
     touch();
     socket.to(gmChan()).emit('map:paint', { sceneId: s.id, changes: applied });
     if (s.id === room.activeScene) io.to(playerChan()).emit('map:paint', { sceneId: s.id, changes: applied });
@@ -361,8 +417,11 @@ io.on('connection', (socket) => {
     }
     if (!map) return;
     s.map = map;
+    const light = data.generator ? (darkGenerator(data.generator) ? 'dark' : 'day') : s.fog?.light;
+    s.fog = cleanFog({ mode: s.fog?.mode, light }, map);
+    refreshZones(s);
     touch();
-    emitScoped('map:replace', s.id, { sceneId: s.id, map });
+    emitScoped('map:replace', s.id, { sceneId: s.id, map, fog: s.fog });
   });
 
   socket.on('map:bg', (data) => {
@@ -461,6 +520,13 @@ io.on('connection', (socket) => {
     const text = str(data?.text, 1000);
     if (!text) return;
     const who = room.players[me.playerId];
+    const to = str(data?.to, 40);
+    if (to) {
+      // a whisper: only the two of you see it
+      const target = room.players[to];
+      if (!target) return socket.emit('toast', { kind: 'error', text: 'Nobody by that name is at this table.' });
+      return pushChat({ from: me.playerId, name: who?.name || 'Someone', color: who?.color, text, to, toName: target.name });
+    }
     pushChat({ from: me.playerId, name: who?.name || 'Someone', color: who?.color, text, gmOnly: !!data?.secret });
   });
 
@@ -698,6 +764,246 @@ io.on('connection', (socket) => {
       emitToken(target.id, m, true);
     }
     touch();
+  });
+
+  // ----- zones: wandering, talking NPCs -----
+  socket.on('zone:create', (data, ack) => {
+    const s = requireGM() && scene(data?.sceneId);
+    if (!s || !ZONE_SHAPES.includes(data.shape)) return;
+    const pt = (p) => (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)) ? { x: num(p.x, -5, 200), y: num(p.y, -5, 200) } : null);
+    const spec = { shape: data.shape, theme: str(data.theme, 20), name: str(data.name, 40), count: Math.round(num(data.count, 1, 12, 4)) };
+    if (data.shape === 'lasso') {
+      spec.pts = Array.isArray(data.pts) ? data.pts.slice(0, 400).map(pt).filter(Boolean) : [];
+      if (spec.pts.length < 3) return typeof ack === 'function' && ack({ error: 'Draw a bigger shape.' });
+    } else {
+      spec.a = pt(data.a);
+      spec.b = pt(data.b);
+      if (!spec.a || !spec.b) return;
+    }
+    if ((s.zones || []).length >= 20) return typeof ack === 'function' && ack({ error: 'That scene already has 20 zones.' });
+    const res = createZone(s, spec);
+    if (res.error) return typeof ack === 'function' && ack({ error: res.error });
+    s.zones ||= [];
+    s.zones.push(res.zone);
+    for (const t of res.tokens) {
+      s.tokens[t.id] = t;
+      emitToken(s.id, t, true);
+    }
+    touch();
+    const { cells, ...pub } = res.zone;
+    io.to(gmChan()).emit('zone:upsert', { sceneId: s.id, zone: pub });
+    if (typeof ack === 'function') ack({ ok: true, count: res.tokens.length });
+  });
+
+  socket.on('zone:remove', (data) => {
+    const s = requireGM() && scene(data?.sceneId);
+    const z = s?.zones?.find((x) => x.id === data.id);
+    if (!z) return;
+    s.zones = s.zones.filter((x) => x !== z);
+    if (data.keepNpcs) {
+      for (const t of Object.values(s.tokens)) if (t.zoneId === z.id) delete t.zoneId;
+    } else {
+      for (const t of Object.values(s.tokens)) {
+        if (t.zoneId !== z.id) continue;
+        delete s.tokens[t.id];
+        room.initiative.entries = room.initiative.entries.filter((e) => e.tokenId !== t.id);
+        emitScoped('token:remove', s.id, { sceneId: s.id, id: t.id });
+      }
+    }
+    touch();
+    io.to(gmChan()).emit('zone:remove', { sceneId: s.id, id: z.id });
+  });
+
+  // talk to an NPC: it answers in character
+  socket.on('npc:talk', async (data, ack) => {
+    if (!room || !me || typeof ack !== 'function') return;
+    const s = scene(data?.sceneId);
+    const npcTok = s?.tokens[data?.id];
+    if (!npcTok || (!me.isGM && s.id !== room.activeScene) || npcTok.kind !== 'npc') return ack({ error: 'There’s nobody to talk to there.' });
+    const text = str(data?.text, 300);
+    if (!text) return ack({ error: 'Say something first.' });
+    if (npcTok.hp <= 0) return ack({ error: `${npcTok.name} can’t answer.` });
+    const now = Date.now();
+    if (now - (socket.data.lastTalk || 0) < 2000) return ack({ error: 'Give them a moment to answer.' });
+    // who's speaking: a token you control, standing close enough
+    const dist = (t) => Math.max(Math.abs(t.x - npcTok.x), Math.abs(t.y - npcTok.y));
+    const mine = Object.values(s.tokens).filter((t) => t.owner === me.playerId && t.hp > 0).sort((a, b) => dist(a) - dist(b));
+    let speaker = s.tokens[data?.speakerId];
+    if (speaker && ((!me.isGM && speaker.owner !== me.playerId) || dist(speaker) > 4)) speaker = null;
+    if (!speaker && mine.length) speaker = mine[0];
+    if (!me.isGM && speaker && Math.max(Math.abs(speaker.x - npcTok.x), Math.abs(speaker.y - npcTok.y)) > 4) {
+      return ack({ error: `Walk closer to ${npcTok.name} to talk (within 20 ft).` });
+    }
+    socket.data.lastTalk = now;
+    const who = speaker?.name || room.players[me.playerId]?.name || 'Someone';
+    const r = room;
+    const sid = s.id;
+    npcTok.talkingUntil = now + 15000;
+    ack({ ok: true });
+    pushChatFor(r, { from: me.playerId, name: who, color: r.players[me.playerId]?.color, text: `“${text}”`, toNpc: npcTok.name });
+    io.to(r.code).emit('npc:say', { sceneId: sid, id: speaker?.id, text, speaker: true });
+    io.to(r.code).emit('npc:typing', { sceneId: sid, id: npcTok.id });
+    npcTok.talk ||= [];
+    const reply = await npcReply(npcTok.persona || { name: npcTok.name, race: 'human', job: 'local', look: '', manner: 'is polite', want: 'wants a quiet life', rumor: 'Nothing much happens here.' }, npcTok.talk, who, text);
+    npcTok.talk.push({ who, text }, { who: npcTok.name, text: reply });
+    if (npcTok.talk.length > 16) npcTok.talk.splice(0, npcTok.talk.length - 16);
+    npcTok.talkingUntil = Date.now() + 6000;
+    pushChatFor(r, { from: 'npc', name: npcTok.name, color: npcTok.color, text: reply, npcId: npcTok.id });
+    io.to(r.code).emit('npc:say', { sceneId: sid, id: npcTok.id, text: reply });
+    save(r);
+  });
+
+  // ----- fog of war -----
+  socket.on('fog:config', (data) => {
+    const s = requireGM() && scene(data?.sceneId);
+    if (!s) return;
+    const fog = fogOf(s);
+    if (FOG_MODES.includes(data.mode)) fog.mode = data.mode;
+    if (LIGHTING.includes(data.light)) fog.light = data.light;
+    if (data.reset) fog.explored = emptyExplored(s.map);
+    if (data.revealAll) fog.explored = '1'.repeat(s.map.w * s.map.h);
+    touch();
+    emitScoped('fog:config', s.id, { sceneId: s.id, fog });
+  });
+
+  // players report what their heroes have seen, so the party shares one explored map
+  socket.on('fog:explore', (data) => {
+    const s = room && me && scene(data?.sceneId);
+    if (!s || (!me.isGM && s.id !== room.activeScene) || !Array.isArray(data.cells) || data.cells.length > 20000) return;
+    const fog = fogOf(s);
+    if (fog.mode !== 'vision') return;
+    const { explored, changed } = markExplored(fog.explored, data.cells, '1');
+    if (!changed.length) return;
+    fog.explored = explored;
+    touch();
+    emitScoped('fog:cells', s.id, { sceneId: s.id, cells: changed, value: '1' });
+  });
+
+  // the GM's reveal / hide brush
+  socket.on('fog:set', (data) => {
+    const s = requireGM() && scene(data?.sceneId);
+    if (!s || !Array.isArray(data.cells) || data.cells.length > 20000) return;
+    const value = data.value ? '1' : '0';
+    const fog = fogOf(s);
+    const { explored, changed } = markExplored(fog.explored, data.cells, value);
+    if (!changed.length) return;
+    fog.explored = explored;
+    touch();
+    emitScoped('fog:cells', s.id, { sceneId: s.id, cells: changed, value });
+  });
+
+  // ----- drawings and spell templates -----
+  socket.on('draw:add', (data) => {
+    const s = room && me && scene(data?.sceneId);
+    if (!s || (!me.isGM && s.id !== room.activeScene)) return;
+    const d = cleanDrawing(data.drawing);
+    if (!d) return;
+    d.id = newId('d');
+    d.owner = me.playerId;
+    s.drawings ||= [];
+    s.drawings.push(d);
+    if (s.drawings.length > 300) s.drawings.splice(0, s.drawings.length - 300);
+    touch();
+    emitScoped('draw:add', s.id, { sceneId: s.id, drawing: d });
+  });
+
+  socket.on('draw:remove', (data) => {
+    const s = room && me && scene(data?.sceneId);
+    if (!s?.drawings) return;
+    const ids = new Set(Array.isArray(data.ids) ? data.ids : []);
+    const gone = s.drawings.filter((d) => ids.has(d.id) && (me.isGM || d.owner === me.playerId)).map((d) => d.id);
+    if (!gone.length) return;
+    s.drawings = s.drawings.filter((d) => !gone.includes(d.id));
+    touch();
+    emitScoped('draw:remove', s.id, { sceneId: s.id, ids: gone });
+  });
+
+  socket.on('draw:clear', (data) => {
+    const s = room && me && scene(data?.sceneId);
+    if (!s?.drawings) return;
+    const all = me.isGM && data.all;
+    const gone = s.drawings.filter((d) => all || d.owner === me.playerId).map((d) => d.id);
+    if (!gone.length) return;
+    s.drawings = s.drawings.filter((d) => !gone.includes(d.id));
+    touch();
+    emitScoped('draw:remove', s.id, { sceneId: s.id, ids: gone });
+  });
+
+  // ----- weather and ambient sound -----
+  socket.on('ambience:set', (data) => {
+    const s = requireGM() && scene(data?.sceneId);
+    if (!s) return;
+    s.ambience = cleanAmbience({ ...cleanAmbience(s.ambience), ...data });
+    touch();
+    emitScoped('ambience', s.id, { sceneId: s.id, ambience: s.ambience });
+  });
+
+  // ----- Rules Sage -----
+  socket.on('rules:ask', async (data, ack) => {
+    if (!room || !me || typeof ack !== 'function') return;
+    const question = str(data?.question, 500);
+    if (!question) return ack({ error: 'Ask me a rules question.' });
+    const now = Date.now();
+    if (now - (socket.data.lastAsk || 0) < 3000) return ack({ error: 'One question at a time, please.' });
+    socket.data.lastAsk = now;
+    const r = room;
+    const who = r.players[me.playerId];
+    const share = !!data?.share;
+    ack({ ok: true });
+    const answer = await askSage(question);
+    pushChatFor(r, {
+      from: 'sage', name: 'Rules Sage', text: answer.text, question, askedBy: who?.name || 'Someone', source: answer.source,
+      ...(share ? {} : { to: me.playerId, toName: who?.name }),
+    });
+  });
+
+  // ----- voice chat (the server only passes connection messages between browsers) -----
+  const voiceRoster = () => {
+    const list = [];
+    for (const id of io.sockets.adapter.rooms.get(room.code) || []) {
+      const sock = io.sockets.sockets.get(id);
+      if (sock?.data.voice) list.push({ id, playerId: sock.data.playerId, muted: !!sock.data.muted });
+    }
+    return list;
+  };
+  const sendRoster = () => io.to(room.code).emit('voice:roster', voiceRoster());
+  function leaveVoice() {
+    socket.data.voice = false;
+    socket.to(room.code).emit('voice:peer-left', { id: socket.id });
+    sendRoster();
+  }
+
+  socket.on('voice:join', (_data, ack) => {
+    if (!room || !me || typeof ack !== 'function') return;
+    const peers = voiceRoster().filter((p) => p.id !== socket.id);
+    if (peers.length >= 12) return ack({ error: 'Voice is full (12 people).' });
+    socket.data.voice = true;
+    socket.data.muted = false;
+    ack({ ok: true, self: socket.id, peers, iceServers: ICE_SERVERS });
+    sendRoster();
+  });
+
+  socket.on('voice:leave', () => {
+    if (room && socket.data.voice) leaveVoice();
+  });
+
+  socket.on('voice:mute', (data) => {
+    if (!room || !socket.data.voice) return;
+    socket.data.muted = !!data?.muted;
+    sendRoster();
+  });
+
+  socket.on('voice:signal', (data) => {
+    if (!room || !socket.data.voice) return;
+    const target = io.sockets.sockets.get(str(data?.to, 40));
+    if (!target?.data.voice || !target.rooms.has(room.code)) return;
+    const payload = data.data;
+    if (!payload || typeof payload !== 'object' || JSON.stringify(payload).length > 20000) return;
+    target.emit('voice:signal', { from: socket.id, data: payload });
+  });
+
+  socket.on('voice:roster', (_d, ack) => {
+    if (room && typeof ack === 'function') ack(voiceRoster());
   });
 
   socket.on('table:rename', (data) => {

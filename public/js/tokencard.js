@@ -5,6 +5,9 @@ import { $, esc, initials, modal } from './util.js';
 import { conditionColor } from './board.js';
 import { tokenForm, myTurn } from './sidebar.js';
 import { attacksOf } from './shared/combat.js';
+import { openSheet } from './charsheet.js';
+import { request } from './net.js';
+import { toast } from './util.js';
 
 const CONDITIONS = [
   'blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible', 'paralyzed',
@@ -12,9 +15,12 @@ const CONDITIONS = [
 ];
 
 let showAll = false;
+let lastMine = null; // the hero you last picked does the talking
 
 export function initTokenCard() {
   on('selection', () => {
+    const sel = currentScene()?.tokens[store.selected];
+    if (sel && sel.owner === store.playerId) lastMine = sel.id;
     showAll = false;
     render();
   });
@@ -67,11 +73,16 @@ function render() {
         <b>${a.kind === 'heal' ? '✚' : a.range > 1 ? '🏹' : '⚔'} ${esc(a.name)}</b>
         <small>${a.kind === 'heal' ? `heals ${esc(a.damage)}` : `+${a.bonus} to hit · ${esc(a.damage)}`} · ${a.range > 1 ? `${a.range * 5} ft` : 'melee'}${a.count > 1 ? ` · ×${a.count}` : ''}${a.uses !== undefined ? ` · ${a.uses} left` : ''}</small></button>`).join('')}
       ${isTurn ? '<button class="btn small primary" data-act="end-turn">End my turn ✓</button>' : ''}</div>` : ''}
+    ${t.kind === 'npc' ? `<div class="npc-box">
+      ${store.isGM && t.persona ? `<div class="persona"><b>${esc(t.persona.job)}</b> · ${esc(t.persona.race)}<br>Looks: ${esc(t.persona.look)}<br>Manner: ${esc(t.persona.manner)}<br><span title="Only you see this">Secret: ${esc(t.persona.want)}</span></div>` : ''}
+      <button class="btn small primary" data-act="talk">💬 Talk to ${esc(t.name.split(' ')[0])}</button></div>` : ''}
     <div class="conds">${(mine && showAll ? CONDITIONS : t.conditions || []).map((c) => {
       const on = (t.conditions || []).includes(c);
       return `<button class="cond ${on ? 'on' : ''}" data-cond="${c}" style="${on ? `background:${conditionColor(c)};${['invisible', 'paralyzed', 'stunned'].includes(c) ? '' : 'color:#fff'}` : ''}" ${mine ? '' : 'disabled'}>${c}</button>`;
     }).join('')}${mine ? `<button class="cond-toggle" data-act="conds">${showAll ? 'Done' : '＋ Condition'}</button>` : ''}</div>
+    ${!mine && t.sheet ? '<div class="tc-actions"><button class="btn small" data-act="sheet">📋 View sheet</button></div>' : ''}
     ${mine ? `<div class="tc-actions">
+      ${t.kind !== 'npc' ? '<button class="btn small" data-act="sheet">📋 Sheet</button>' : ''}
       <button class="btn small" data-act="init">🎲 Roll initiative</button>
       <button class="btn small" data-act="edit">Edit</button>
       ${store.isGM ? `<button class="btn small" data-act="hide">${t.hidden ? '👁 Reveal to players' : '🙈 Hide from players'}</button>` : ''}
@@ -130,6 +141,12 @@ async function onClick(e, s, t) {
       if (!amt) return $('#hp-amt').focus();
       patch({ hp: Math.min(t.maxHp || 9999, Math.max(0, t.hp) + amt) });
       break;
+    case 'sheet':
+      openSheet(s.id, t);
+      break;
+    case 'talk':
+      talkTo(s.id, t);
+      break;
     case 'init':
       send('initiative:roll', { tokenIds: [t.id] });
       break;
@@ -147,4 +164,18 @@ async function onClick(e, s, t) {
     }
     default:
   }
+}
+
+/** Say something to an NPC; it answers in a speech bubble and in chat. */
+export async function talkTo(sceneId, t) {
+  const f = await modal(`<h2>💬 Talk to ${esc(t.name)}</h2>
+    <p class="muted">Say something in character. They’ll answer in a speech bubble and in the chat.</p>
+    <label>You say<input name="text" maxlength="300" placeholder="Good day! Heard any news?" autocomplete="off" required /></label>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Say it</button></div>`, {
+    onOpen: (dlg) => dlg.querySelector('input').focus(),
+  });
+  const text = f?.get('text')?.trim();
+  if (!text) return;
+  const res = await request('npc:talk', { sceneId, id: t.id, text, speakerId: lastMine });
+  if (res?.error) toast(res.error, 'error');
 }

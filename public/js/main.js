@@ -7,6 +7,10 @@ import { initBuildPanel } from './buildpanel.js';
 import { initTokenCard } from './tokencard.js';
 import { HEROES } from './shared/bestiary.js';
 import { initGmTools, showHandout, setSession } from './gmtools.js';
+import { initToolOptions } from './toolopts.js';
+import { setSound, soundOn, setVolume, getVolume, SOUND_LABELS } from './ambience.js';
+import { joinVoice, leaveVoice, setMuted, isMuted } from './voice.js';
+import { talkTo } from './tokencard.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -198,6 +202,7 @@ function ensureUi() {
   initBuildPanel(board);
   initTokenCard(board);
   initGmTools(board);
+  initToolOptions();
 }
 
 function enterTable() {
@@ -230,9 +235,13 @@ function renderTopbar() {
   $('#scene-name').textContent = s ? s.name : '';
   $('#players').innerHTML = Object.values(store.players)
     .sort((a, b) => b.isGM - a.isGM)
-    .map((p) => `<div class="avatar ${p.online ? '' : 'offline'}" style="background:${p.color}" title="${esc(p.name)}${p.isGM ? ' (GM)' : ''}${p.online ? '' : ' — away'}">
-        ${p.isGM ? '<span class="crown">👑</span>' : ''}${esc(initials(p.name))}</div>`)
+    .map((p) => {
+      const v = store.voice.roster.find((r) => r.playerId === p.id);
+      return `<div class="avatar ${p.online ? '' : 'offline'} ${store.voice.speaking.has(p.id) ? 'speaking' : ''}" data-pid="${esc(p.id)}" style="background:${p.color}" title="${esc(p.name)}${p.isGM ? ' (GM)' : ''}${p.online ? '' : ' — away'}${v ? (v.muted ? ' · muted' : ' · on voice') : ''}">
+        ${p.isGM ? '<span class="crown">👑</span>' : ''}${esc(initials(p.name))}${v ? `<span class="mic ${v.muted ? 'muted' : ''}"></span>` : ''}</div>`;
+    })
     .join('');
+  renderVoice();
   const banner = $('#gm-view-banner');
   const elsewhere = store.isGM && store.viewScene !== store.activeScene;
   banner.hidden = !elsewhere;
@@ -290,11 +299,89 @@ $('#invite-btn').addEventListener('click', async () => {
   });
 });
 
+// ---------------------------------------------------------------- voice & sound
+function renderVoice() {
+  const box = $('#voice-box');
+  if (!store.voice.on) {
+    box.innerHTML = '<button id="voice-btn" class="btn small" title="Talk to your table with your microphone">🎙 Join voice</button>';
+  } else {
+    const muted = isMuted();
+    box.innerHTML = `<button class="btn small ${muted ? 'danger' : 'live'}" data-v="mute" title="${muted ? 'Unmute' : 'Mute'} your microphone">${muted ? '🔇 Muted' : '🎙 Live'}</button><button class="btn small" data-v="leave" title="Leave voice">Leave</button>`;
+  }
+  $('#sound-btn').textContent = soundOn() ? '🔊 Sound' : '🔇 Sound';
+}
+$('#voice-box').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'voice-btn') {
+    b.disabled = true;
+    b.textContent = 'Connecting…';
+    try {
+      await joinVoice();
+      toast('You’re on voice. Everyone else on voice can hear you.', 'good');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    renderVoice();
+  } else if (b.dataset.v === 'mute') setMuted(!isMuted());
+  else if (b.dataset.v === 'leave') leaveVoice();
+});
+on('voice', renderTopbar);
+on('voice-speaking', () => {
+  $$('#players .avatar').forEach((a) => a.classList.toggle('speaking', store.voice.speaking.has(a.dataset.pid)));
+});
+
+$('#sound-btn').addEventListener('click', () => {
+  const s = currentScene();
+  modal(`<h2>Sound</h2>
+    <p class="muted">This scene’s ambience: <b>${esc(SOUND_LABELS[s?.ambience?.sound || 'none'])}</b>${store.isGM ? ' (change it in the GM tab, under Atmosphere)' : ''}.</p>
+    <label class="row" style="gap:8px"><input type="checkbox" id="snd-on" ${soundOn() ? 'checked' : ''}/> Play ambient sound on this device</label>
+    <label>Volume<input type="range" id="snd-vol" min="0" max="1" step="0.05" value="${getVolume()}"/></label>
+    <div class="actions"><button class="btn primary" value="cancel">Done</button></div>`, {
+    onOpen(dlg) {
+      dlg.querySelector('#snd-on').addEventListener('change', (e) => {
+        setSound(e.target.checked);
+        LS.set('sound', e.target.checked);
+        renderVoice();
+      });
+      dlg.querySelector('#snd-vol').addEventListener('input', (e) => {
+        setVolume(Number(e.target.value));
+        LS.set('volume', Number(e.target.value));
+      });
+    },
+  });
+});
+setVolume(LS.get('volume', 0.5));
+// browsers only allow sound after a click; turn it back on if it was on last time
+document.addEventListener('pointerdown', () => {
+  if (LS.get('sound', false) && !soundOn() && !$('#table').hidden) {
+    setSound(true);
+    renderVoice();
+  }
+});
+
+$('#ask-btn').addEventListener('click', () => {
+  const i = $('#chat-input');
+  if (!i.value.startsWith('/ask')) i.value = `/ask ${i.value}`;
+  i.focus();
+  hint('Type a rules question and press Enter. Use /askall to share the answer with everyone.', 6000);
+});
+
+on('talk', (id) => {
+  const s = currentScene();
+  const t = s?.tokens[id];
+  if (t) talkTo(s.id, t);
+});
+
 // ---------------------------------------------------------------- tools
 const TOOL_HINTS = {
   select: 'Drag your tokens to move them. Drag empty space to look around. Double-click a door to open it.',
   ruler: 'Drag to measure distance (5 ft per square).',
   ping: 'Click to ping a spot for everyone.',
+  draw: 'Drag to draw on the map. Everyone sees it. Click a drawing to erase it.',
+  template: 'Drag from the caster to place a spell area. Squares and creatures inside light up.',
+  fog: 'Paint to reveal or hide parts of the map from players.',
+  zone: 'Drag to mark a zone. NPCs appear, wander inside it, and talk when spoken to (double-click one).',
 };
 export function setTool(tool) {
   store.tool = tool;
@@ -315,6 +402,10 @@ window.addEventListener('keydown', (e) => {
   if (k === 'v') setTool('select');
   else if (k === 'r') setTool('ruler');
   else if (k === 'p') setTool('ping');
+  else if (k === 'd') setTool('draw');
+  else if (k === 't') setTool('template');
+  else if (k === 'h' && store.isGM) setTool('fog');
+  else if (k === 'z' && store.isGM) setTool('zone');
   else if (k === 'g') $('#grid-toggle').click();
   else if (k === 'f') board.fit();
   else if (k === 'b' && store.isGM) emit('build-toggle');
@@ -380,13 +471,64 @@ socket.on('map:paint', ({ sceneId, changes }) => {
   const s = sceneOf(sceneId);
   if (!s) return;
   for (const [i, layer, v] of changes) (layer === 'f' ? s.map.floor : s.map.walls)[i] = v;
+  emit('map-paint');
 });
-socket.on('map:replace', ({ sceneId, map }) => {
+socket.on('fog:config', ({ sceneId, fog }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  s.fog = fog;
+  emit('fog');
+});
+socket.on('fog:cells', ({ sceneId, cells, value }) => {
+  const s = sceneOf(sceneId);
+  if (!s?.fog) return;
+  const arr = s.fog.explored.split('');
+  for (const i of cells) arr[i] = value;
+  s.fog.explored = arr.join('');
+  emit('fog');
+});
+socket.on('draw:add', ({ sceneId, drawing }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  (s.drawings ||= []).push(drawing);
+});
+socket.on('draw:remove', ({ sceneId, ids }) => {
+  const s = sceneOf(sceneId);
+  if (s?.drawings) s.drawings = s.drawings.filter((d) => !ids.includes(d.id));
+});
+socket.on('ambience', ({ sceneId, ambience }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  s.ambience = ambience;
+  emit('ambience');
+});
+socket.on('zone:upsert', ({ sceneId, zone }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  s.zones = (s.zones || []).filter((z) => z.id !== zone.id).concat(zone);
+  emit('zones');
+});
+socket.on('zone:remove', ({ sceneId, id }) => {
+  const s = sceneOf(sceneId);
+  if (!s) return;
+  s.zones = (s.zones || []).filter((z) => z.id !== id);
+  emit('zones');
+});
+socket.on('npc:say', ({ sceneId, id, text, bark, speaker }) => {
+  if (sceneId === store.viewScene) board?.say(id, text, { bark, speaker });
+});
+socket.on('npc:typing', ({ sceneId, id }) => {
+  if (sceneId === store.viewScene) board?.say(id, '…', { typing: true });
+});
+
+socket.on('map:replace', ({ sceneId, map, fog }) => {
   const s = sceneOf(sceneId);
   if (!s) return;
   const sizeChanged = s.map.w !== map.w || s.map.h !== map.h;
   s.map = map;
+  if (fog) s.fog = fog;
   emit('map');
+  emit('fog');
   if (sizeChanged && sceneId === store.viewScene) board?.fit();
 });
 socket.on('map:bg', ({ sceneId, bg }) => {
