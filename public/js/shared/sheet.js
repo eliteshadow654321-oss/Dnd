@@ -64,6 +64,10 @@ export function cleanSheet(s) {
   out.spells = text(s.spells, 4000);
   out.inventory = text(s.inventory, 4000);
   out.notes = text(s.notes, 4000);
+  // set by the character builder, so level-up knows the class and ancestry
+  if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
+  if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
+  if (Number.isInteger(s.kit) && s.kit >= 0 && s.kit < 6) out.kit = s.kit;
   return out;
 }
 

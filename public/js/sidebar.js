@@ -1,5 +1,6 @@
 // Right-hand sidebar: chat & dice, tokens, turn order, scenes.
 import { store, on, emit, currentScene, canControl } from './store.js';
+import { openBuilder } from './builder.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { GENERATORS } from './shared/generator.js';
@@ -235,7 +236,7 @@ function renderParty() {
       <div class="sub">${canControl(t) ? `HP ${t.hp}/${t.maxHp} · AC ${t.ac}` : esc(store.players[t.owner]?.name || (t.kind === 'pc' ? 'Player character' : t.kind === 'npc' ? 'NPC · double-click to talk' : 'Creature'))}</div></div></div>`;
   const section = (title, list) => (list.length ? `<div class="section-title">${title}</div><div class="list">${list.map(item).join('')}</div>` : '');
   panel.innerHTML = `
-    <button class="btn primary" id="add-token-btn">＋ ${store.isGM ? 'Add a token' : 'Add my character'}</button>
+    <div class="row"><button class="btn primary" id="build-char-btn" style="flex:1">✨ Create a character</button><button class="btn" id="add-token-btn" title="${store.isGM ? 'A token with your own stats' : 'Skip the builder and type your own stats'}">＋ ${store.isGM ? 'Token' : 'Quick add'}</button></div>
     ${store.isGM ? `<div class="section-title">Quick monsters <span class="muted" style="text-transform:none;letter-spacing:0">click to drop on the map</span></div>
       <div class="presets">${MONSTERS.map((m, k) => `<button class="btn small" data-monster="${k}">${m.name}</button>`).join('')}</div>` : ''}
     ${section(store.isGM ? 'Your tokens' : 'Your characters', mine)}
@@ -243,6 +244,7 @@ function renderParty() {
     ${section(store.isGM ? 'Creatures & NPCs' : 'Others on the map', others)}
     ${tokens.length ? '' : '<div class="empty">No tokens yet. Add one to get started!</div>'}`;
   panel.querySelector('#add-token-btn').addEventListener('click', () => tokenForm());
+  panel.querySelector('#build-char-btn').addEventListener('click', () => openBuilder((t) => placeToken(t)));
   panel.querySelectorAll('[data-monster]').forEach((b) =>
     b.addEventListener('click', () => {
       const m = MONSTERS[b.dataset.monster];

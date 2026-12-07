@@ -4,6 +4,7 @@ import { send } from './net.js';
 import { $, $$, esc, modal } from './util.js';
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, derive, signed } from './shared/sheet.js';
 import { importCharacter, exportCharacter } from './shared/sheetimport.js';
+import { openLevelUp } from './builder.js';
 
 let adv = '';
 
@@ -74,7 +75,7 @@ export async function openSheet(sceneId, token) {
         <label>Notes<textarea name="notes" rows="3" ${ro}>${esc(sheet.notes)}</textarea></label>
       </div>
     </div>
-    <div class="actions">${editable ? '<button type="button" class="btn" data-act="import" title="From a file or pasted text">⬆ Import</button>' : ''}<button type="button" class="btn" data-act="export" title="Save this character as a file">⬇ Export</button><span style="flex:1"></span><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
+    <div class="actions">${editable ? `<button type="button" class="btn" data-act="levelup" title="Go up a level, with the math done for you">⬆ Level up</button><button type="button" class="btn" data-act="import" title="From a file or pasted text">Import</button>` : ''}<button type="button" class="btn" data-act="export" title="Save this character as a file">⬇ Export</button><span style="flex:1"></span><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
   };
 
   const readForm = (form) => {
@@ -124,6 +125,21 @@ export async function openSheet(sceneId, token) {
         if (b.dataset.roll) return roll(token, sheet, b.dataset.roll);
         if (b.dataset.act === 'export') return download(token, sheet);
         if (!editable) return;
+        if (b.dataset.act === 'levelup') {
+          readForm(form);
+          const dlg = form.closest('dialog');
+          const current = { ...token, sheet };
+          dlg.close();
+          setTimeout(async () => {
+            const patch = await openLevelUp(current);
+            if (patch) {
+              Object.assign(token, patch);
+              send('token:update', { sceneId, id: token.id, patch });
+            } else Object.assign(token, { sheet });
+            setTimeout(() => openSheet(sceneId, token), 60);
+          }, 60);
+          return;
+        }
         if (b.dataset.act === 'import' || b.dataset.act === 'import-cancel') {
           readForm(form);
           importing = b.dataset.act === 'import';
