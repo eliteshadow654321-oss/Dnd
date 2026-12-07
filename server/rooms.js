@@ -109,6 +109,8 @@ export function viewFor(room, isGM, playerId) {
     players: room.players,
     chat: room.chat.filter((m) => canSeeMessage(m, isGM, playerId)),
     initiative: isGM ? room.initiative : publicInitiative(room.initiative),
+    handouts: (room.handouts || []).filter((h) => isGM || h.shared),
+    ...(isGM ? { notes: room.notes || '', session: room.session || null } : {}),
   };
 }
 

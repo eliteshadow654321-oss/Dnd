@@ -13,7 +13,7 @@ function openCells(map) {
 
 const statsFrom = (base) => ({
   size: base.size || 1, hp: base.hp, maxHp: base.hp, ac: base.ac, initMod: base.initMod || 0, speed: base.speed || 30,
-  color: base.color, attacks: base.attacks.map((a) => ({ ...a })), tempHp: 0, conditions: [], img: null,
+  color: base.color, attacks: base.attacks.map((a) => ({ ...a, ...(a.uses !== undefined ? { maxUses: a.uses } : {}) })), tempHp: 0, conditions: [], img: null,
 });
 
 export function heroToken(key, owner) {
@@ -105,4 +105,56 @@ export function spottedGroup(scene) {
     }
   }
   return null;
+}
+
+/** Place new tokens on free floor squares as close as possible to `near`. Mutates and returns them. */
+export function placeNear(map, existing, newTokens, near) {
+  const taken = new Set();
+  for (const t of existing) {
+    const ts = Math.max(1, Math.round(t.size || 1));
+    for (let dy = 0; dy < ts; dy++) for (let dx = 0; dx < ts; dx++) taken.add(`${t.x + dx},${t.y + dy}`);
+  }
+  const ok = (x, y) => {
+    if (x < 0 || y < 0 || x >= map.w || y >= map.h || taken.has(`${x},${y}`)) return false;
+    const i = y * map.w + x;
+    if (map.walls[i] === 1 || map.floor[i] === 7 || map.floor[i] === 11) return false;
+    return map.floor[i] !== 0 || !!map.bg;
+  };
+  const placed = [];
+  for (const t of newTokens) {
+    const s = Math.max(1, Math.round(t.size || 1));
+    let done = false;
+    for (let r = 0; r < 20 && !done; r++)
+      for (let dy = -r; dy <= r && !done; dy++)
+        for (let dx = -r; dx <= r && !done; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = Math.round(near.x) + dx;
+          const y = Math.round(near.y) + dy;
+          let fits = true;
+          for (let sy = 0; sy < s && fits; sy++) for (let sx = 0; sx < s && fits; sx++) fits = ok(x + sx, y + sy);
+          if (!fits) continue;
+          for (let sy = 0; sy < s; sy++) for (let sx = 0; sx < s; sx++) taken.add(`${x + sx},${y + sy}`);
+          t.x = x;
+          t.y = y;
+          placed.push(t);
+          done = true;
+        }
+  }
+  return placed;
+}
+
+/** Turn [[name, count], ...] into monster tokens, numbered so names stay unique on the scene. */
+export function monstersFromList(list, existingTokens) {
+  const out = [];
+  const group = newId('g');
+  for (const [name, count] of list) {
+    const already = existingTokens.filter((t) => t.name === name || t.name.startsWith(`${name} `)).length;
+    for (let k = 0; k < Math.min(20, count); k++) {
+      const m = monsterToken(name, { group });
+      if (!m) continue;
+      if (count > 1 || already) m.name = `${name} ${already + k + 1}`;
+      out.push(m);
+    }
+  }
+  return out;
 }

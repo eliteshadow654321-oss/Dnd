@@ -110,6 +110,17 @@ export function renderChatMessage(m, fresh) {
   } else if (m.from === 'narrator') {
     div.className = `msg narrator ${m.big ? 'big' : ''}`;
     div.innerHTML = m.name && m.name !== 'Narrator' ? `<span class="who" style="color:${m.color || 'var(--ember-2)'}">${esc(m.name)}</span> ${esc(m.text)}` : esc(m.text);
+    if (m.handout) {
+      const b = document.createElement('button');
+      b.className = 'btn small';
+      b.style.marginLeft = '8px';
+      b.textContent = 'Open';
+      b.addEventListener('click', () => {
+        const h = store.handouts.find((x) => x.id === m.handout);
+        if (h) import('./gmtools.js').then((g) => g.showHandout(h));
+      });
+      div.append(b);
+    }
   } else {
     div.className = 'msg';
     const head = `<span class="who" style="color:${m.color || 'var(--text)'}">${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span>${m.gmOnly ? '<span class="secret-tag">secret</span>' : ''}`;

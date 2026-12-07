@@ -15,6 +15,13 @@ A virtual tabletop for D&D that runs in your browser. Make a battle map in one c
 - **Solo play.** No group tonight? Pick one to four heroes (Fighter, Rogue, Wizard, Cleric) and explore a generated dungeon. Monster groups wait in the rooms ahead; when one spots you, initiative is rolled and the AI fights back.
 - **AI-controlled monsters.** Turn on "AI controls the monsters" and enemies take their own turns: they path around walls, archers keep their distance, they gang up on the wounded, and cowards flee when a fight turns. Players attack by picking an attack on their token and clicking a target; the server rolls to hit and damage.
 - **Encounter simulator.** "Test this fight" plays the battle on your map hundreds of times with AI on both sides, then tells you how often the party wins, how long it lasts, who goes down, and whether it's Easy, Medium, Hard or Deadly. "Watch it play out" runs one fight live on the map.
+- **GM toolbox** (the GM tab):
+  - *Generators:* NPCs with a look, a manner and a secret; names for people, taverns, shops and places; treasure by challenge level; rumors and plot hooks. Share any result in chat, save it to your notes, or drop an NPC on the map.
+  - *Encounter builder:* add monsters or roll a random Easy/Medium/Hard/Deadly fight for your party's level, see its XP and difficulty by the rules, test it in the simulator against the heroes on the map, then place it (optionally hidden for an ambush).
+  - *Monster lookup:* searchable stat blocks with one-click "Add to map".
+  - *Notes:* a private notebook that saves as you type.
+  - *Handouts:* write letters, clues and pictures ahead of time and reveal them when the moment comes; they pop up on every player's screen and stay in their Handouts list.
+  - *Table:* session timer, short and long rests for the party, and a conditions cheat sheet.
 - **Measuring and pings.** Ruler shows distance in feet. Ping a spot for everyone (GM can shift-click to pull everyone's view there).
 
 ## Running it

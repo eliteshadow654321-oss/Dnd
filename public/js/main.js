@@ -6,6 +6,7 @@ import { initSidebar, renderChatMessage } from './sidebar.js';
 import { initBuildPanel } from './buildpanel.js';
 import { initTokenCard } from './tokencard.js';
 import { HEROES } from './shared/bestiary.js';
+import { initGmTools, showHandout, setSession } from './gmtools.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -181,6 +182,9 @@ function loadState(state, first) {
   store.chat = state.chat;
   store.initiative = state.initiative;
   if (state.ai) store.ai = state.ai;
+  store.handouts = state.handouts || [];
+  store.notes = state.notes || '';
+  store.session = state.session || null;
   if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
   emit('state', { first, sceneChanged: prevView !== store.viewScene });
 }
@@ -193,6 +197,7 @@ function ensureUi() {
   initSidebar(board);
   initBuildPanel(board);
   initTokenCard(board);
+  initGmTools(board);
 }
 
 function enterTable() {
@@ -435,6 +440,15 @@ socket.on('ping', (p) => {
   if (p.sceneId !== store.viewScene) return;
   board?.addPing(p);
 });
+socket.on('handouts', (list) => {
+  store.handouts = list;
+  emit('handouts');
+});
+socket.on('handout:show', (h) => showHandout(h));
+socket.on('gm:notes', ({ text }) => {
+  store.notes = text;
+});
+socket.on('session', (session) => setSession(session));
 socket.on('ai', (ai) => {
   store.ai = ai;
   emit('ai');

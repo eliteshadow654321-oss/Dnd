@@ -13,7 +13,7 @@ import { simulate, resolveAttack, attacksOf, gap, lineOfSight, sideOf, alive, na
 import { HEROES } from '../public/js/shared/bestiary.js';
 import { maybeRunAI, advanceTurn } from './ai.js';
 import { brainEnabled } from './brain.js';
-import { buildSoloScene, spottedGroup } from './solo.js';
+import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './solo.js';
 import {
   publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage,
 } from './rooms.js';
@@ -103,6 +103,7 @@ function cleanAttack(a) {
   if (a.count) out.count = Math.round(num(a.count, 1, 4, 1));
   if (a.kind === 'heal') out.kind = 'heal';
   if (a.uses !== undefined && a.uses !== null && a.uses !== '') out.uses = Math.round(num(a.uses, 0, 20));
+  if (a.maxUses !== undefined && a.maxUses !== null) out.maxUses = Math.round(num(a.maxUses, 0, 20));
   return out;
 }
 
@@ -580,6 +581,123 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('ai', aiInfo(room));
     pushChat({ from: 'narrator', name: 'Narrator', text: 'Simulation: the AI takes control of both sides. Watch how the fight plays out!', big: true });
     startCombat(room, fighters);
+  });
+
+  // ----- GM tools -----
+  socket.on('gm:notes', (data) => {
+    if (!requireGM()) return;
+    room.notes = typeof data?.text === 'string' ? data.text.slice(0, 50000) : '';
+    touch();
+    socket.to(gmChan()).emit('gm:notes', { text: room.notes });
+  });
+
+  const sendHandouts = () => {
+    io.to(gmChan()).emit('handouts', room.handouts);
+    io.to(playerChan()).emit('handouts', room.handouts.filter((h) => h.shared));
+  };
+
+  socket.on('handout:save', (data, ack) => {
+    if (!requireGM()) return;
+    room.handouts ||= [];
+    const title = str(data?.title, 80) || 'Untitled handout';
+    const body = typeof data?.body === 'string' ? data.body.slice(0, 10000) : '';
+    const img = typeof data?.img === 'string' && data.img.startsWith('/uploads/') ? data.img.slice(0, 120) : null;
+    let h = room.handouts.find((x) => x.id === data?.id);
+    if (h) Object.assign(h, { title, body, img });
+    else {
+      h = { id: newId('h'), title, body, img, shared: false, ts: Date.now() };
+      room.handouts.unshift(h);
+      room.handouts = room.handouts.slice(0, 100);
+    }
+    touch();
+    sendHandouts();
+    if (typeof ack === 'function') ack({ id: h.id });
+  });
+
+  socket.on('handout:share', (data) => {
+    if (!requireGM()) return;
+    const h = (room.handouts || []).find((x) => x.id === data?.id);
+    if (!h) return;
+    h.shared = data.shared !== false;
+    touch();
+    sendHandouts();
+    if (h.shared) {
+      io.to(playerChan()).emit('handout:show', h);
+      pushChat({ from: 'narrator', name: 'Narrator', text: `📜 New handout: ${h.title}`, handout: h.id });
+    }
+  });
+
+  socket.on('handout:delete', (data) => {
+    if (!requireGM()) return;
+    room.handouts = (room.handouts || []).filter((x) => x.id !== data?.id);
+    touch();
+    sendHandouts();
+  });
+
+  socket.on('session:timer', (data) => {
+    if (!requireGM()) return;
+    room.session = data?.action === 'start' ? { startedAt: Date.now() } : null;
+    touch();
+    io.to(gmChan()).emit('session', room.session);
+  });
+
+  socket.on('party:rest', (data) => {
+    if (!requireGM()) return;
+    const s = scene(room.activeScene);
+    const long = data?.kind === 'long';
+    const lines = [];
+    for (const t of Object.values(s.tokens)) {
+      if (t.kind !== 'pc') continue;
+      const before = t.hp;
+      if (long) {
+        t.hp = t.maxHp;
+        t.tempHp = 0;
+        for (const a of t.attacks || []) if (a.maxUses !== undefined) a.uses = a.maxUses;
+        t.conditions = (t.conditions || []).filter((c) => !['unconscious', 'exhausted', 'poisoned'].includes(c));
+      } else {
+        t.hp = Math.min(t.maxHp, Math.max(0, t.hp) + Math.ceil(t.maxHp / 4));
+        if (t.hp > 0) t.conditions = (t.conditions || []).filter((c) => c !== 'unconscious');
+      }
+      if (t.hp !== before) lines.push(`${t.name} +${t.hp - before} HP`);
+      emitToken(s.id, t);
+    }
+    touch();
+    pushChat({ from: 'narrator', name: 'Narrator', big: true, text: long
+      ? `🌙 The party takes a long rest. Wounds close and spells return.${lines.length ? ` (${lines.join(', ')})` : ''}`
+      : `☕ The party catches its breath with a short rest.${lines.length ? ` (${lines.join(', ')})` : ''}` });
+  });
+
+  const cleanList = (list) => (Array.isArray(list) ? list : [])
+    .map((e) => [str(e?.[0], 40), Math.round(num(e?.[1], 0, 20))])
+    .filter(([n, c]) => n && c > 0)
+    .slice(0, 12);
+
+  socket.on('encounter:test', (data, ack) => {
+    if (!requireGM() || typeof ack !== 'function') return;
+    const s = scene(room.activeScene);
+    const existing = Object.values(s.tokens);
+    const party = existing.filter((t) => t.kind === 'pc');
+    if (!party.length) return ack({ error: 'Add your party to the map first (tokens marked “Player character”).' });
+    const monsters = monstersFromList(cleanList(data?.monsters), existing);
+    if (!monsters.length) return ack({ error: 'Add some monsters to the encounter first.' });
+    const near = { x: num(data?.x, 0, s.map.w - 1), y: num(data?.y, 0, s.map.h - 1) };
+    placeNear(s.map, existing, monsters, near);
+    const fighters = [...party.map((t) => ({ ...t, hp: t.maxHp || t.hp, conditions: [] })), ...monsters];
+    ack(simulate(fighters, s.map, Math.round(num(data?.runs, 10, 500, 200))));
+  });
+
+  socket.on('encounter:place', (data) => {
+    if (!requireGM()) return;
+    const target = scene(data?.sceneId) || scene(room.activeScene);
+    const existing = Object.values(target.tokens);
+    const monsters = monstersFromList(cleanList(data?.monsters), existing);
+    placeNear(target.map, existing, monsters, { x: num(data?.x, 0, target.map.w - 1), y: num(data?.y, 0, target.map.h - 1) });
+    for (const m of monsters) {
+      m.hidden = !!data?.hidden;
+      target.tokens[m.id] = m;
+      emitToken(target.id, m, true);
+    }
+    touch();
   });
 
   socket.on('table:rename', (data) => {

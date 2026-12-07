@@ -15,6 +15,9 @@ export const store = {
   initiative: { entries: [], turn: 0, round: 1, active: false },
   selected: null, // token id
   ai: { enemies: false, party: false, claude: false, solo: false },
+  notes: '',
+  handouts: [],
+  session: null,
   targeting: null, // { attackerId, attackIndex, range }
   tool: 'select',
   build: { terrain: 1, brush: 1, prop: 'tree', mode: 'paint' },

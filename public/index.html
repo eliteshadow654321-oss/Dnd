@@ -57,6 +57,8 @@
       <div class="brand-small"><span class="brand-mark sm" aria-hidden="true"></span>Emberhold</div>
       <div class="table-title"><span id="table-name"></span><span id="scene-name" class="scene-pill"></span></div>
       <div class="spacer"></div>
+      <span id="session-timer" class="scene-pill gm-only" hidden></span>
+      <button id="handouts-btn" class="btn small" hidden>📜 Handouts</button>
       <div id="players" class="players"></div>
       <button id="invite-btn" class="btn primary">Invite players</button>
     </header>
@@ -89,10 +91,11 @@
 
       <aside class="sidebar">
         <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="chat">Chat &amp; dice</button>
+          <button class="tab active" data-tab="chat">Chat</button>
           <button class="tab" data-tab="party">Tokens</button>
           <button class="tab" data-tab="turns">Turns</button>
           <button class="tab gm-only" data-tab="scenes">Scenes</button>
+          <button class="tab gm-only" data-tab="gm">GM</button>
         </nav>
         <div class="tab-body" data-panel="chat">
           <div id="chat-log" class="chat-log" aria-live="polite"></div>
@@ -116,6 +119,7 @@
         <div class="tab-body" data-panel="party" hidden></div>
         <div class="tab-body" data-panel="turns" hidden></div>
         <div class="tab-body" data-panel="scenes" hidden></div>
+        <div class="tab-body" data-panel="gm" hidden></div>
       </aside>
     </div>
   </section>
