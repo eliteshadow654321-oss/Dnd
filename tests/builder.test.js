@@ -69,3 +69,27 @@ test('every class and ancestry builds', () => {
     assert.ok(t.maxHp > 0 && t.ac >= 10 && t.attacks.length, `${a.name} ${c.name}`);
   }
 });
+
+test('2024 rules: background raises abilities and grants an origin feat; half casters cast at level 1', async () => {
+  const { bgBonusOk, BACKGROUNDS } = await import('../public/js/shared/builder.js');
+  const sage = BACKGROUNDS.find((b) => b.key === 'sage-2024');
+  assert.ok(bgBonusOk(sage, { int: 2, wis: 1 }));
+  assert.ok(bgBonusOk(sage, { con: 1, int: 1, wis: 1 }));
+  assert.ok(!bgBonusOk(sage, { int: 2, cha: 1 }));
+  assert.ok(!bgBonusOk(sage, { int: 2, wis: 2 }));
+  const base = { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 };
+  const w = buildCharacter({ rules: '2024', ancestry: 'elf-2024', cls: 'wizard', background: 'sage-2024', bgBonus: { int: 2, con: 1 }, base, level: 1 });
+  assert.equal(w.sheet.abilities.int, 17);
+  assert.equal(w.sheet.abilities.dex, 14, 'species give no ability bonus in 2024');
+  assert.equal(w.sheet.rules, '2024');
+  assert.match(w.sheet.features, /Origin feat, Magic Initiate \(Wizard\)/);
+  const crim = buildCharacter({ rules: '2024', ancestry: 'orc-2024', cls: 'rogue', background: 'criminal-2024', bgBonus: { dex: 2, con: 1 }, base, level: 1 });
+  assert.equal(crim.initMod, 3 + 2, 'Alert adds proficiency to initiative');
+  assert.equal(crim.sight, 120);
+  const pal = buildCharacter({ rules: '2024', ancestry: 'human-2024', cls: 'paladin', background: 'soldier-2024', bgBonus: { str: 2, con: 1 }, base, level: 1 });
+  assert.equal(pal.sheet.slots[0].max, 2);
+  assert.ok(pal.sheet.spellList.length > 0);
+  assert.match(pal.sheet.features, /Weapon Mastery/);
+  const up = levelUp(pal);
+  assert.equal(up.patch.sheet.rules, '2024');
+});

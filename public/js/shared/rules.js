@@ -84,6 +84,19 @@ const ENTRIES = [
     'Proficiency bonus is +2 at levels 1–4, +3 at 5–8, +4 at 9–12, +5 at 13–16 and +6 at 17–20, based on your total character level.'],
 ];
 
+// 2024 rules (SRD 5.2, CC-BY-4.0), in our own words
+ENTRIES.push(
+  ['2024 rules: Weapon Mastery', '2024 weapon mastery cleave graze nick push sap slow topple vex',
+    'In the 2024 rules, fighters, barbarians, paladins, rangers and rogues can use the mastery property of a few weapons. Cleave: hit a second creature next to the first. Graze: a miss still deals your ability modifier in damage. Nick: the extra light-weapon attack is part of your Attack action. Push: shove a Large or smaller target 10 ft. Sap: the target has disadvantage on its next attack. Slow: the target loses 10 ft of speed. Topple: Con save or fall prone. Vex: advantage on your next attack against the target.'],
+  ['2024 rules: Backgrounds and origin feats', '2024 background origin feat ability scores species',
+    'In the 2024 rules your background, not your species, raises your ability scores: +2 to one and +1 to another of its three abilities, or +1 to all three. Each background also gives an origin feat (Alert, Magic Initiate, Savage Attacker, Skilled and others), two skills and a tool.'],
+  ['2024 rules: Exhaustion', '2024 exhaustion level tired',
+    'In the 2024 rules exhaustion has six levels. Each level gives -2 to every d20 test and -5 ft of speed. A long rest removes one level, and at level 6 you die.'],
+  ['2024 rules: Heroic Inspiration', '2024 heroic inspiration reroll human',
+    'Heroic Inspiration lets you reroll any one die right after rolling it, and you must use the new roll. Humans get it after every long rest; the GM can hand it out for great play.'],
+  ['2024 rules: Spellcasting changes', '2024 paladin ranger spells level 1 prepare cantrip upgrade',
+    'In the 2024 rules paladins and rangers cast spells from level 1, and every class prepares spells from a fixed number on its table. You can change one prepared spell when you gain a level.'],
+);
 for (const [k, v] of Object.entries(CONDITIONS_HELP)) ENTRIES.push([`Condition: ${k}`, `${k} condition`, v]);
 
 export const RULES = ENTRIES.map(([title, keys, text]) => ({ title, keys, text }));

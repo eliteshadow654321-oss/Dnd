@@ -3,7 +3,7 @@ import { esc, modal, toast } from './util.js';
 import { ABILITIES, SKILLS, abilityMod, signed } from './shared/sheet.js';
 import {
   ANCESTRIES, CLASSES, BACKGROUNDS, STANDARD_ARRAY, POINT_COST, POINT_BUDGET, pointsSpent, rollScores, finalScores,
-  classSkillOptions, buildCharacter, ASI_LEVELS, levelUp, slotsFor,
+  classSkillOptions, buildCharacter, ASI_LEVELS, levelUp, slotsFor, bgBonusOk, ORIGIN_FEATS, RULES,
 } from './shared/builder.js';
 import { spellsFor, spellCounts, spellByName } from './shared/spells.js';
 
@@ -14,7 +14,7 @@ const skillName = (k) => SKILLS.find((s) => s.key === k)?.name || k;
 /** Open the builder. place(tokenData) puts the finished character on the map. */
 export async function openBuilder(place) {
   const ch = {
-    step: 0, name: '', ancestry: '', cls: '', background: 'custom', level: 1, kit: 0,
+    step: 0, rules: '2014', bgBonus: {}, name: '', ancestry: '', cls: '', background: 'custom', level: 1, kit: 0,
     method: 'array', base: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 }, rolled: null,
     bonusPicks: [], skills: [], extraSkills: [], expertise: [], color: COLORS[Math.floor(Math.random() * COLORS.length)],
   };
@@ -27,7 +27,7 @@ export async function openBuilder(place) {
   function spellOptions() {
     const c = cls();
     if (!c?.spellAbility) return { all: [], cantrips: [], spells: [], counts: { cantrips: 0, spells: 0 } };
-    const maxSlot = slotsFor(c, ch.level).reduce((m, sl, i) => (sl.max ? i + 1 : m), 0);
+    const maxSlot = slotsFor(c, ch.level, ch.rules).reduce((m, sl, i) => (sl.max ? i + 1 : m), 0);
     const mod = abilityMod(finalScores(ch)[c.spellAbility]);
     const counts = spellCounts(c.key, ch.level, mod);
     const cantrips = counts.cantrips ? spellsFor(c.key, 0) : [];
@@ -50,7 +50,8 @@ export async function openBuilder(place) {
   };
 
   const ready = (i) => ({ Ancestry: !!ch.ancestry, Class: !!ch.cls, Abilities: abilitiesOk(), Skills: skillsOk() })[STEPS()[i]] ?? true;
-  const abilitiesOk = () => (ch.method === 'points' ? pointsSpent(ch.base) <= POINT_BUDGET : true) && (!anc()?.choose || ch.bonusPicks.length === anc().choose.count);
+  const abilitiesOk = () => (ch.method === 'points' ? pointsSpent(ch.base) <= POINT_BUDGET : true) && (!anc()?.choose || ch.bonusPicks.length === anc().choose.count) && (ch.rules !== '2024' || bgBonusOk(bg(), ch.bgBonus));
+  const forRules = (x) => (x.rules || '2014') === ch.rules;
   const skillsOk = () => {
     const c = cls();
     if (!c) return false;
@@ -70,8 +71,10 @@ export async function openBuilder(place) {
   const card = (key, sel, title, sub, extra = '') => `<button type="button" class="cb-card ${sel ? 'on' : ''}" data-pick="${key}"><b>${title}</b><small>${sub}</small>${extra}</button>`;
 
   function ancestryStep() {
-    return `<p class="muted">Your character’s people. It shapes your ability scores, speed and senses.</p>
-      <div class="cb-cards">${ANCESTRIES.map((a) => card(a.key, a.key === ch.ancestry, a.name, `${Object.entries(a.bonus).map(([k, v]) => `${k.toUpperCase()} +${v}`).join(', ')}${a.choose ? ', +1 to two more' : ''} · ${a.speed} ft${a.darkvision ? ' · darkvision' : ''}`)).join('')}</div>
+    const y24 = ch.rules === '2024';
+    return `<div class="seg cb-rules">${Object.entries(RULES).map(([k, l]) => `<button type="button" data-rules="${k}" class="${ch.rules === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p class="muted">${y24 ? 'Your character’s species: its senses, speed and special gifts. In the 2024 rules your ability score increases come from your background, on the next steps.' : 'Your character’s people. It shapes your ability scores, speed and senses.'}</p>
+      <div class="cb-cards">${ANCESTRIES.filter(forRules).map((a) => card(a.key, a.key === ch.ancestry, a.name, `${y24 ? '' : `${Object.entries(a.bonus).map(([k, v]) => `${k.toUpperCase()} +${v}`).join(', ')}${a.choose ? ', +1 to two more' : ''} · `}${a.speed} ft${a.darkvision ? ` · darkvision ${a.darkvision} ft` : ''}${a.size ? ` · ${a.size}` : ''}`)).join('')}</div>
       ${anc() ? `<ul class="cb-traits">${anc().traits.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}`;
   }
 
@@ -94,10 +97,15 @@ export async function openBuilder(place) {
       return `<div class="cb-ab"><span>${a.name}${(cls()?.primary || []).includes(k) ? ' <i title="Important for your class">★</i>' : ''}</span>${input}<span class="muted">${bonus ? `+${bonus}` : ''}</span><b>${final[k]}</b><span class="cb-mod">${signed(abilityMod(final[k]))}</span></div>`;
     };
     const dupes = pool && new Set(Object.values(ch.slot || {})).size < 6;
-    return `<div class="seg" id="cb-method">${[['array', 'Standard array'], ['points', 'Point buy'], ['roll', 'Roll 4d6']].map(([k, l]) => `<button type="button" data-method="${k}" class="${ch.method === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    const b = bg();
+    const bgPick = ch.rules === '2024' ? `<div class="cb-group"><b>Background</b> <select id="cb-bg">${BACKGROUNDS.filter(forRules).map((x) => `<option value="${x.key}" ${x.key === ch.background ? 'selected' : ''}>${x.name}</option>`).join('')}</select>
+        <p class="muted" style="margin:4px 0">${esc(b.text)} Origin feat: <b>${esc(b.feat)}</b>, ${esc(ORIGIN_FEATS[b.feat])}</p>
+        <div class="cb-bonus"><span>Raise ${b.abilities.map((k) => k.toUpperCase()).join(', ')}: +2 to one and +1 to another, or +1 to all three.</span>${b.abilities.map((k) => `<label>${k.toUpperCase()} <select data-bgbonus="${k}">${[0, 1, 2].map((v) => `<option value="${v}" ${(ch.bgBonus[k] || 0) === v ? 'selected' : ''}>+${v}</option>`).join('')}</select></label>`).join('')}
+        ${bgBonusOk(b, ch.bgBonus) ? '' : '<span class="cb-warn">Pick +2/+1 or +1/+1/+1.</span>'}</div></div>` : '';
+    return `${bgPick}<div class="seg" id="cb-method">${[['array', 'Standard array'], ['points', 'Point buy'], ['roll', 'Roll 4d6']].map(([k, l]) => `<button type="button" data-method="${k}" class="${ch.method === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <p class="muted">${ch.method === 'array' ? 'Six set numbers (15, 14, 13, 12, 10, 8). We placed them for your class; swap them however you like.' : ch.method === 'points' ? `Spend ${POINT_BUDGET} points. <b>${POINT_BUDGET - spent} left.</b>` : ch.rolled ? 'Your rolls, best ones placed for your class. Swap them however you like.' : 'Roll four dice six times and keep the best three of each.'}
         ${ch.method === 'roll' ? ` <button type="button" class="btn small" data-act="roll">🎲 ${ch.rolled ? 'Roll again' : 'Roll'}</button>` : ''}</p>
-      ${ch.method !== 'roll' || ch.rolled ? `<div class="cb-abs"><div class="cb-ab head"><span></span><span>Base</span><span>Ancestry</span><b>Score</b><span>Mod</span></div>${AB.map(row).join('')}</div>` : ''}
+      ${ch.method !== 'roll' || ch.rolled ? `<div class="cb-abs"><div class="cb-ab head"><span></span><span>Base</span><span>${ch.rules === '2024' ? 'Background' : 'Ancestry'}</span><b>Score</b><span>Mod</span></div>${AB.map(row).join('')}</div>` : ''}
       ${dupes ? '<p class="cb-warn">Each number can only be used once. Swap two to fix it.</p>' : ''}
       ${anc()?.choose ? `<div class="cb-picks"><b>${anc().name}: +1 to two abilities</b>${AB.filter((k) => !anc().choose.not.includes(k)).map((k) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${ch.bonusPicks.includes(k) ? 'checked' : ''}/> ${k.toUpperCase()}</label>`).join('')}</div>` : ''}`;
   }
@@ -108,7 +116,7 @@ export async function openBuilder(place) {
     const options = classSkillOptions(c).filter((k) => !fixed.has(k));
     const chosen = new Set([...fixed, ...ch.skills, ...ch.extraSkills, ...(ch.bgSkills || [])]);
     const expert = c.expertise || 0;
-    return `<label>Background <select id="cb-bg">${BACKGROUNDS.map((b) => `<option value="${b.key}" ${b.key === ch.background ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>
+    return `${ch.rules === '2024' ? `<p><b>Background: ${esc(bg().name)}</b> <span class="muted">(change it on the Abilities step)</span></p>` : `<label>Background <select id="cb-bg">${BACKGROUNDS.filter(forRules).map((b) => `<option value="${b.key}" ${b.key === ch.background ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`}
       <p class="muted">${esc(bg().text)}</p>
       ${bg().key === 'custom' ? `<div class="cb-group"><b>Background skills: pick 2</b><div class="cb-skills">${SKILLS.filter((s) => !fixed.has(s.key) && !ch.skills.includes(s.key)).map((s) => `<label class="check"><input type="checkbox" data-bgskill="${s.key}" ${(ch.bgSkills || []).includes(s.key) ? 'checked' : ''}/> ${s.name}</label>`).join('')}</div></div>` : ''}
       <div class="cb-group"><b>${c.name} skills: pick ${c.skillCount}</b> <span class="muted">(${ch.skills.length} picked)</span><div class="cb-skills">${options.map((k) => `<label class="check"><input type="checkbox" data-skill="${k}" ${ch.skills.includes(k) ? 'checked' : ''} ${(ch.bgSkills || []).includes(k) ? 'disabled' : ''}/> ${skillName(k)}</label>`).join('')}</div></div>
@@ -196,6 +204,18 @@ export async function openBuilder(place) {
             }
             ch.cls = b.dataset.pick;
           }
+        } else if (b.dataset.rules) {
+          if (ch.rules !== b.dataset.rules) {
+            ch.rules = b.dataset.rules;
+            ch.ancestry = '';
+            ch.background = ch.rules === '2024' ? 'acolyte-2024' : 'custom';
+            ch.bgBonus = {};
+            ch.bonusPicks = [];
+            ch.extraSkills = [];
+            ch.bgSkills = [];
+            ch.cantripPicks = null;
+            ch.spellPicks = null;
+          }
         } else if (b.dataset.method) {
           ch.method = b.dataset.method;
           if (ch.method === 'points') ch.base = Object.fromEntries(AB.map((k) => [k, 8]));
@@ -247,11 +267,13 @@ export async function openBuilder(place) {
         else if (t.dataset.bgskill) toggle((ch.bgSkills ||= []), t.dataset.bgskill, 2);
         else if (t.dataset.expert) toggle(ch.expertise, t.dataset.expert, cls().expertise || 0);
         else if (t.dataset.kit) ch.kit = Number(t.dataset.kit);
+        else if (t.dataset.bgbonus) ch.bgBonus = { ...ch.bgBonus, [t.dataset.bgbonus]: Number(t.value) };
         else if (t.dataset.cantrip) toggle(ch.cantripPicks, t.dataset.cantrip, spellOptions().counts.cantrips);
         else if (t.dataset.spellpick) toggle(ch.spellPicks, t.dataset.spellpick, spellOptions().counts.spells);
         else if (t.id === 'cb-bg') {
           ch.background = t.value;
           ch.bgSkills = [];
+          ch.bgBonus = {};
         } else if (t.id === 'cb-name') {
           ch.name = t.value;
           return;

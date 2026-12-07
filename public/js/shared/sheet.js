@@ -78,6 +78,7 @@ export function cleanSheet(s) {
   if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
   if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
   if (Number.isInteger(s.kit) && s.kit >= 0 && s.kit < 6) out.kit = s.kit;
+  if (s.rules === '2024') out.rules = '2024';
   return out;
 }
 

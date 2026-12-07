@@ -28,13 +28,59 @@ export const ANCESTRIES = [
     traits: ['Darkvision 60 ft.', 'Menacing: proficient in Intimidation.', 'Relentless Endurance: drop to 1 hit point instead of 0, once per long rest.', 'Savage Attacks: roll one extra weapon die on a critical hit.'] },
   { key: 'tiefling', name: 'Tiefling', bonus: { cha: 2, int: 1 }, speed: 30, darkvision: 60,
     traits: ['Darkvision 60 ft.', 'Hellish Resistance: resistance to fire damage.', 'Infernal Legacy: thaumaturgy cantrip; later hellish rebuke and darkness once a day each.'] },
+  // 2024 rules (SRD 5.2): species give traits only; ability increases come from the background
+  ...[
+    { key: 'dragonborn', name: 'Dragonborn', speed: 30, darkvision: 60, breath: true,
+      traits: ['Draconic Ancestry: a dragon type sets your breath weapon’s damage and a resistance.', 'Breath Weapon: a cone or line of energy instead of one attack (Dex save), a few times per long rest; grows with level.', 'Darkvision 60 ft.', 'Draconic Flight from level 5: spectral wings for a short time once per long rest.'] },
+    { key: 'dwarf', name: 'Dwarf', speed: 30, darkvision: 120, hpPerLevel: 1,
+      traits: ['Darkvision 120 ft.', 'Dwarven Resilience: resistance to poison damage, advantage against being poisoned.', 'Dwarven Toughness: +1 hit point per level.', 'Stonecunning: sense nearby stone for a short time, a few times per long rest.'] },
+    { key: 'elf', name: 'Elf', speed: 30, darkvision: 60, skills: ['perception'],
+      traits: ['Darkvision 60 ft.', 'Elven Lineage: drow, high elf or wood elf, each with a cantrip and more spells as you level.', 'Fey Ancestry: advantage against being charmed.', 'Keen Senses: proficient in Perception (or Insight or Survival).', 'Trance: a long rest takes 4 hours.'] },
+    { key: 'gnome', name: 'Gnome', speed: 30, darkvision: 60, size: 'Small',
+      traits: ['Darkvision 60 ft.', 'Gnomish Cunning: advantage on Intelligence, Wisdom and Charisma saves.', 'Gnomish Lineage: forest gnome (talk to small animals) or rock gnome (clockwork toys).'] },
+    { key: 'goliath', name: 'Goliath', speed: 35,
+      traits: ['Giant Ancestry: a giant’s gift such as cloud jaunt, fire burn or stone endurance, a few times per long rest.', 'Large Form from level 5: grow to Large for a few minutes once per long rest.', 'Powerful Build: count as one size bigger for carrying and pushing.', 'Speed 35 ft.'] },
+    { key: 'halfling', name: 'Halfling', speed: 30, size: 'Small',
+      traits: ['Brave: advantage against being frightened.', 'Halfling Nimbleness: move through the space of bigger creatures.', 'Luck: reroll a natural 1 on any d20 test.', 'Naturally Stealthy: hide behind a bigger creature.'] },
+    { key: 'human', name: 'Human', speed: 30, extraSkills: 4,
+      traits: ['Resourceful: Heroic Inspiration after every long rest.', 'Skillful: one extra skill.', 'Versatile: an extra origin feat (Skilled: three more skills).'] },
+    { key: 'orc', name: 'Orc', speed: 30, darkvision: 120,
+      traits: ['Adrenaline Rush: Dash as a bonus action and gain temporary hit points, a few times per short rest.', 'Darkvision 120 ft.', 'Relentless Endurance: drop to 1 hit point instead of 0, once per long rest.'] },
+    { key: 'tiefling', name: 'Tiefling', speed: 30, darkvision: 60,
+      traits: ['Darkvision 60 ft.', 'Fiendish Legacy: abyssal, chthonic or infernal, with a resistance and a cantrip, and more spells as you level.', 'Otherworldly Presence: the thaumaturgy cantrip.'] },
+  ].map((a) => ({ ...a, key: `${a.key}-2024`, bonus: {}, rules: '2024' })),
 ];
 
 // ---------------------------------------------------------------- backgrounds
 export const BACKGROUNDS = [
   { key: 'acolyte', name: 'Acolyte', skills: ['insight', 'religion'], text: 'You served in a temple. Shelter of the Faithful: you and your companions get free healing and care at temples of your faith.', gear: 'Holy symbol, prayer book, 5 sticks of incense, vestments, common clothes, 15 gp' },
   { key: 'custom', name: 'Your own background', choose: 2, text: 'Make up your own past: a soldier, sailor, scholar, street kid… Pick any two skills that fit it.', gear: 'A set of clothes, a keepsake from your past, 10 gp' },
+  // 2024 rules: each background raises three abilities (+2/+1 or +1/+1/+1) and gives an origin feat
+  { key: 'acolyte-2024', rules: '2024', name: 'Acolyte', abilities: ['int', 'wis', 'cha'], feat: 'Magic Initiate (Cleric)', skills: ['insight', 'religion'], text: 'You served in a temple, copying texts and helping at rites.', gear: 'Calligrapher’s supplies, book of prayers, holy symbol, parchment, robe, 8 gp' },
+  { key: 'criminal-2024', rules: '2024', name: 'Criminal', abilities: ['dex', 'con', 'int'], feat: 'Alert', skills: ['sleight', 'stealth'], text: 'You made a living in dark alleys, picking pockets and breaking into houses.', gear: '2 daggers, thieves’ tools, crowbar, 2 pouches, traveler’s clothes, 16 gp' },
+  { key: 'sage-2024', rules: '2024', name: 'Sage', abilities: ['con', 'int', 'wis'], feat: 'Magic Initiate (Wizard)', skills: ['arcana', 'history'], text: 'You spent years in libraries and with scholars, learning the lore of the world.', gear: 'Quarterstaff, calligrapher’s supplies, history book, parchment, robe, 8 gp' },
+  { key: 'soldier-2024', rules: '2024', name: 'Soldier', abilities: ['str', 'dex', 'con'], feat: 'Savage Attacker', skills: ['athletics', 'intimidation'], text: 'You trained for war from a young age and know the rhythm of battle.', gear: 'Spear, shortbow, 20 arrows, gaming set, healer’s kit, quiver, traveler’s clothes, 14 gp' },
 ];
+
+export const ORIGIN_FEATS = {
+  Alert: 'Add your proficiency bonus to initiative, and you can swap initiative with a willing ally.',
+  'Magic Initiate (Cleric)': 'Two cleric cantrips and one 1st-level cleric spell, which you can cast once per long rest without a slot.',
+  'Magic Initiate (Wizard)': 'Two wizard cantrips and one 1st-level wizard spell, which you can cast once per long rest without a slot.',
+  'Savage Attacker': 'Once per turn, roll a weapon’s damage dice twice and use either roll.',
+  Skilled: 'Proficiency in three more skills.',
+};
+const INITIATE = { 'Magic Initiate (Cleric)': { ability: 'wis', spells: ['Guidance', 'Sacred Flame', 'Bless'] }, 'Magic Initiate (Wizard)': { ability: 'int', spells: ['Fire Bolt', 'Mage Hand', 'Magic Missile'] } };
+export const RULES = { '2014': 'SRD 5.1 (2014 rules)', '2024': 'SRD 5.2 (2024 rules)' };
+const MARTIAL = ['barbarian', 'fighter', 'paladin', 'ranger', 'rogue'];
+
+/** 2024 background bonus: { int: 2, wis: 1 } or { int: 1, wis: 1, cha: 1 } using only the background's three abilities. */
+export function bgBonusOk(bg, bonus) {
+  if (!bg?.abilities) return false;
+  const e = Object.entries(bonus || {}).filter(([, v]) => v);
+  if (e.some(([k, v]) => !bg.abilities.includes(k) || (v !== 1 && v !== 2))) return false;
+  const vals = e.map(([, v]) => v).sort();
+  return (vals.length === 2 && vals[0] === 1 && vals[1] === 2) || (vals.length === 3 && vals.every((v) => v === 1));
+}
 
 // ---------------------------------------------------------------- weapons and armor
 export const WEAPONS = {
@@ -126,11 +172,11 @@ const HALF = [[], [2], [3], [3], [4, 2], [4, 2], [4, 3], [4, 3], [4, 3, 2], [4, 
 const PACT = [[1, 1], [2, 1], [2, 2], [2, 2], [2, 3], [2, 3], [2, 4], [2, 4], [2, 5], [2, 5], [3, 5], [3, 5], [3, 5], [3, 5], [3, 5], [3, 5], [4, 5], [4, 5], [4, 5], [4, 5]];
 export const ASI_LEVELS = [4, 8, 12, 16, 19];
 
-export function slotsFor(cls, level) {
+export function slotsFor(cls, level, rules = '2014') {
   const out = Array.from({ length: 9 }, () => ({ max: 0, used: 0 }));
   const L = Math.max(1, Math.min(20, level)) - 1;
   if (cls.caster === 'full') FULL[L].forEach((n, i) => (out[i].max = n));
-  if (cls.caster === 'half') HALF[L].forEach((n, i) => (out[i].max = n));
+  if (cls.caster === 'half') (L === 0 && rules === '2024' ? [2] : HALF[L]).forEach((n, i) => (out[i].max = n)); // 2024: paladins and rangers cast from level 1
   if (cls.caster === 'pact') out[PACT[L][1] - 1].max = PACT[L][0];
   return out;
 }
@@ -152,6 +198,13 @@ export function rollScores(rand = Math.random) {
 /** Final scores after ancestry bonuses. choice.bonusPicks: abilities for "+1 to two of your choice". */
 export function finalScores(choice) {
   if (choice.final) return { ...choice.base };
+  if (choice.rules === '2024') {
+    const out = { ...choice.base };
+    const bg = BACKGROUNDS.find((b) => b.key === choice.background);
+    if (bgBonusOk(bg, choice.bgBonus)) for (const [k, v] of Object.entries(choice.bgBonus)) out[k] += v;
+    for (const k of AB) out[k] = Math.min(20, out[k]);
+    return out;
+  }
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
   const out = { ...choice.base };
   for (const [k, v] of Object.entries(anc?.bonus || {})) out[k] += v;
@@ -202,7 +255,8 @@ const cantripDice = (level) => (level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ?
 export function buildCharacter(choice) {
   const cls = CLASSES.find((c) => c.key === choice.cls);
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
-  const bg = BACKGROUNDS.find((b) => b.key === choice.background) || BACKGROUNDS[1];
+  const rules = choice.rules === '2024' || anc?.rules === '2024' ? '2024' : '2014';
+  const bg = BACKGROUNDS.find((b) => b.key === choice.background) || BACKGROUNDS[rules === '2024' ? 2 : 1];
   if (!cls || !anc) throw new Error('Pick an ancestry and a class.');
   const level = Math.max(1, Math.min(20, Number(choice.level) || 1));
   const kit = cls.kits[choice.kit || 0] || cls.kits[0];
@@ -219,7 +273,9 @@ export function buildCharacter(choice) {
   for (const k of [...(anc.skills || []), ...(bg.skills || []), ...(choice.skills || []), ...(choice.extraSkills || [])]) if (ALL_SKILLS.includes(k)) sheet.skills[k] = 1;
   for (const k of (choice.expertise || []).slice(0, cls.expertise || (cls.key === 'bard' && level >= 3 ? 2 : 0))) if (sheet.skills[k]) sheet.skills[k] = 2;
   sheet.spellAbility = cls.spellAbility || '';
-  sheet.slots = slotsFor(cls, level);
+  sheet.slots = slotsFor(cls, level, rules);
+  sheet.rules = rules;
+  const feats2024 = rules === '2024' ? [bg.feat, anc.key === 'human-2024' && 'Skilled'].filter(Boolean) : [];
   sheet.classKey = cls.key;
   sheet.ancestryKey = anc.key;
 
@@ -236,13 +292,25 @@ export function buildCharacter(choice) {
   }
 
   const feats = cls.features.filter(([lv]) => lv <= level).map(([lv, n, d]) => `${n} (level ${lv}): ${d}`);
+  if (rules === '2024') {
+    for (const f of feats2024) feats.unshift(`Origin feat, ${f}: ${ORIGIN_FEATS[f]}`);
+    if (MARTIAL.includes(cls.key)) feats.push('Weapon Mastery (2024): use the mastery property (cleave, graze, nick, push, sap, slow, topple or vex) of a few weapons you know.');
+  }
   if (kit.fightingStyle) feats.unshift(`Fighting Style: ${kit.fightingStyle}.`);
   const asi = ASI_LEVELS.filter((l) => l <= level).length;
   sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats, ...(asi ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 4000);
   if (cls.spellAbility) {
     const cantrips = Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || [];
-    const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' ? [] : cls.spells || [];
+    const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' && rules !== '2024' ? [] : cls.spells || [];
     sheet.spellList = [...cantrips, ...spells];
+  }
+  // 2024 origin feats
+  if (rules === '2024') {
+    const mi = INITIATE[bg.feat];
+    if (mi) {
+      sheet.spellList = [...new Set([...sheet.spellList, ...mi.spells])];
+      if (!sheet.spellAbility) sheet.spellAbility = mi.ability;
+    }
   }
   sheet.inventory = `${kit.gear}. ${bg.gear}.`;
   sheet.notes = choice.notes || '';
@@ -254,7 +322,7 @@ export function buildCharacter(choice) {
     hp: maxHp,
     maxHp,
     speed: anc.speed + (cls.key === 'barbarian' && level >= 5 ? 10 : 0) + (cls.key === 'monk' && level >= 2 ? 10 + Math.floor((level - 2) / 4) * 5 : 0),
-    initMod: abilityMod(scores.dex),
+    initMod: abilityMod(scores.dex) + (feats2024.includes('Alert') ? prof : 0),
     sight: anc.darkvision || 30,
     attacks: attacks.slice(0, 6),
     sheet: { ...cleanSheet(sheet), classKey: cls.key, ancestryKey: anc.key, kit: choice.kit || 0 },
@@ -291,7 +359,8 @@ export function levelUp(token, asi = {}) {
   const newFeatures = cls.features.filter(([lv]) => lv === level);
   for (const [, n] of newFeatures) changes.push(`New: ${n}`);
   if (cls.subclass?.[0] === level) changes.push(`Subclass: ${cls.subclass[1]}`);
-  const slots = slotsFor(cls, level);
+  const rules = sheet.rules === '2024' ? '2024' : '2014';
+  const slots = slotsFor(cls, level, rules);
   if (JSON.stringify(slots.map((s) => s.max)) !== JSON.stringify((sheet.slots || []).map((s) => s.max))) changes.push('More spell slots');
   if (cls.spellAbility) {
     const m = abilityMod(scores[cls.spellAbility]);
@@ -302,7 +371,7 @@ export function levelUp(token, asi = {}) {
   }
 
   // rebuild attacks with the new numbers, keeping any the player added by hand
-  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: 'custom', level, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
+  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: rules === '2024' ? 'soldier-2024' : 'custom', rules, level, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
   const known = new Set(rebuilt.attacks.map((a) => a.name));
   const attacks = [...rebuilt.attacks, ...(token.attacks || []).filter((a) => !known.has(a.name))].slice(0, 6);
 
@@ -321,7 +390,7 @@ export function levelUp(token, asi = {}) {
       attacks,
       speed: rebuilt.speed,
       ...(cls.unarmored ? { ac: rebuilt.ac } : {}),
-      initMod: abilityMod(scores.dex),
+      initMod: (token.initMod ?? abilityMod(sheet.abilities.dex)) - abilityMod(sheet.abilities.dex) + abilityMod(scores.dex),
       sheet: { ...cleanSheet(next), classKey: cls.key, ancestryKey: anc?.key || '', kit: sheet.kit || 0 },
     },
     changes,
