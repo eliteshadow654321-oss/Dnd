@@ -43,6 +43,7 @@ export function initGmTools(b) {
     if (store.isGM && section === 'handouts') render();
   });
   on('tokens', () => store.isGM && section === 'encounter' && renderPartyLine());
+  on('encounters', () => store.isGM && section === 'encounter' && render());
   on('session', renderTimer);
   for (const evt of ['fog', 'ambience', 'zones', 'scene-view']) on(evt, () => store.isGM && section === 'mood' && render());
   setInterval(renderTimer, 20_000);
@@ -258,7 +259,18 @@ function encounterHtml() {
         <div class="row"><button class="btn" id="enc-test">📊 Test in simulator</button><button class="btn primary" id="enc-place">Place on map</button></div>
         <label class="check"><input type="checkbox" id="enc-hidden" /> Place hidden (ambush)</label>
         <p class="muted" style="font-size:12px;margin:0">Monsters appear around the middle of your current view.</p>
+        <div class="row"><button class="btn small" id="enc-save">💾 Save for later</button></div>
         <div id="enc-result">${lastTest ? simHtml(lastTest) : ''}</div>` : ''}
+    </div>
+    <div class="panel-box">
+      <div class="section-title">Saved encounters</div>
+      ${(store.encounters || []).length ? `<div class="list">${store.encounters.map((e) => `<div class="list-item" style="cursor:default">
+        <div class="grow"><div class="title">${esc(e.name)}</div><div class="sub">${e.monsters.map(([n, c]) => `${c}× ${esc(n)}`).join(', ')}${e.level ? ` · party level ${e.level}` : ''}</div></div>
+        <div class="row" style="flex:none;gap:4px">
+          <button class="btn small" data-enc-load="${e.id}" title="Open it in the builder above">Open</button>
+          <button class="btn small primary" data-enc-drop="${e.id}" title="Put these monsters on the map now">Place</button>
+          <button class="btn small danger" data-enc-del="${e.id}" title="Delete">✕</button>
+        </div></div>`).join('')}</div>` : '<div class="empty" style="padding:6px">Build an encounter above and save it. Saved ones are kept with this table, ready to drop on any map.</div>'}
     </div>`;
 }
 
@@ -348,6 +360,30 @@ function bindEncounter(panel) {
     lastTest = await request('encounter:test', { monsters: list(), x: c.x, y: c.y, runs: 200 });
     $('#enc-result').innerHTML = simHtml(lastTest);
   });
+  panel.querySelector('#enc-save')?.addEventListener('click', async () => {
+    const guess = `${encounter.map((e) => e.name).slice(0, 2).join(' & ')}${encounter.length > 2 ? ' & co.' : ''}`;
+    const f = await modal(`<h2>Save this encounter</h2>
+      <label style="display:block;margin-top:10px">Name<input name="name" maxlength="50" value="${esc(guess)}" placeholder="Ambush at the bridge" required /></label>
+      <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Save</button></div>`);
+    if (!f) return;
+    const r = await request('encounter:save', { name: f.get('name'), monsters: list(), level: partyLevel });
+    toast(r?.error || 'Encounter saved', r?.error ? 'error' : 'good');
+  });
+  const saved = (id) => (store.encounters || []).find((e) => e.id === id);
+  panel.querySelectorAll('[data-enc-load]').forEach((b) => b.addEventListener('click', () => {
+    const e = saved(b.dataset.encLoad);
+    encounter = e.monsters.filter(([n]) => MONSTERS.some((m) => m.name === n)).map(([name, count]) => ({ name, count }));
+    if (e.level) partyLevel = e.level;
+    lastTest = null;
+    render();
+  }));
+  panel.querySelectorAll('[data-enc-drop]').forEach((b) => b.addEventListener('click', () => {
+    const e = saved(b.dataset.encDrop);
+    const c = board.viewCenter();
+    send('encounter:place', { sceneId: store.viewScene, monsters: e.monsters, x: c.x, y: c.y, hidden: false });
+    toast(`${e.name} placed`, 'good');
+  }));
+  panel.querySelectorAll('[data-enc-del]').forEach((b) => b.addEventListener('click', () => send('encounter:delete', { id: b.dataset.encDel })));
   panel.querySelector('#enc-place')?.addEventListener('click', () => {
     const c = board.viewCenter();
     send('encounter:place', { sceneId: store.viewScene, monsters: list(), x: c.x, y: c.y, hidden: $('#enc-hidden').checked });
@@ -426,7 +462,7 @@ function handoutsHtml() {
     <p class="muted" style="margin:0;font-size:12.5px">Letters, maps, clues and pictures. Write them ahead of time, then reveal them at the right moment. They pop up on every player's screen.</p>
     <div class="list">${list.map((h) => `<div class="list-item" style="cursor:default">
       ${h.img ? `<span class="dot" style="background-image:url('${esc(h.img)}');border-radius:6px"></span>` : '<span class="dot" style="background:#3a3326;border-radius:6px">📜</span>'}
-      <div class="grow"><div class="title">${esc(h.title)}</div><div class="sub">${h.shared ? '✅ Players can see this' : 'Hidden from players'}</div></div>
+      <div class="grow"><div class="title">${esc(h.title)}</div><div class="sub">${h.shared ? (h.to?.length ? `✅ Only ${h.to.map((p) => esc(store.players[p]?.name || '?')).join(', ')}` : '✅ Everyone can see this') : 'Hidden from players'}</div></div>
       <div class="row" style="flex:none;gap:4px">
         <button class="btn small ${h.shared ? '' : 'primary'}" data-share="${h.id}" data-on="${h.shared ? 0 : 1}">${h.shared ? 'Hide' : 'Reveal'}</button>
         <button class="btn small" data-edit="${h.id}">Edit</button>
@@ -460,7 +496,26 @@ async function handoutForm(h = {}) {
 function bindHandouts(panel) {
   panel.querySelector('#new-handout').addEventListener('click', () => handoutForm());
   panel.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => handoutForm(store.handouts.find((h) => h.id === b.dataset.edit))));
-  panel.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', () => send('handout:share', { id: b.dataset.share, shared: b.dataset.on === '1' })));
+  panel.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.on !== '1') return send('handout:share', { id: b.dataset.share, shared: false });
+    const players = Object.values(store.players || {}).filter((p) => !p.isGM);
+    if (!players.length) return send('handout:share', { id: b.dataset.share, shared: true });
+    const f = await modal(`<h2>Who gets this handout?</h2>
+      <div class="list" style="margin-top:10px">
+        <label class="check"><input type="radio" name="who" value="all" checked /> Everyone</label>
+        <label class="check"><input type="radio" name="who" value="some" /> Only some players:</label>
+        <div style="padding-left:24px;display:grid;gap:6px">${players.map((p) => `<label class="check"><input type="checkbox" name="to" value="${esc(p.id)}" /> <span class="dot" style="background:${p.color};width:10px;height:10px"></span> ${esc(p.name)}${p.online ? '' : ' <small class="muted">(away)</small>'}</label>`).join('')}</div>
+      </div>
+      <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Reveal</button></div>`, {
+      onOpen(dlg) {
+        dlg.querySelectorAll('[name=to]').forEach((c) => c.addEventListener('change', () => (dlg.querySelector('[name=who][value=some]').checked = true)));
+      },
+    });
+    if (!f) return;
+    const to = f.get('who') === 'some' ? f.getAll('to') : [];
+    if (f.get('who') === 'some' && !to.length) return toast('Pick at least one player', 'error');
+    send('handout:share', { id: b.dataset.share, shared: true, to });
+  }));
   panel.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     const h = store.handouts.find((x) => x.id === b.dataset.del);
     const f = await modal(`<h2>Delete “${esc(h.title)}”?</h2><div class="actions"><button class="btn" value="cancel">Keep it</button><button class="btn danger">Delete</button></div>`);

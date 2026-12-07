@@ -17,6 +17,10 @@ export const store = {
   ai: { enemies: false, party: false, claude: false, solo: false },
   notes: '',
   handouts: [],
+  journal: '', // my private notes
+  partyNotes: '',
+  partyNotesBy: '',
+  encounters: [], // GM's saved encounters
   session: null,
   targeting: null, // { attackerId, attackIndex, range }
   tool: 'select',

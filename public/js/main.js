@@ -11,6 +11,7 @@ import { initToolOptions } from './toolopts.js';
 import { setSound, soundOn, setVolume, getVolume, SOUND_LABELS } from './ambience.js';
 import { joinVoice, leaveVoice, setMuted, isMuted } from './voice.js';
 import { talkTo } from './tokencard.js';
+import { initJournal } from './journal.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -187,6 +188,9 @@ function loadState(state, first) {
   store.initiative = state.initiative;
   if (state.ai) store.ai = state.ai;
   store.handouts = state.handouts || [];
+  store.journal = state.journal || '';
+  store.partyNotes = state.partyNotes || '';
+  store.encounters = state.encounters || [];
   store.notes = state.notes || '';
   store.session = state.session || null;
   if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
@@ -199,6 +203,7 @@ function ensureUi() {
   if (board) return;
   board = createBoard($('#board'));
   initSidebar(board);
+  initJournal();
   initBuildPanel(board);
   initTokenCard(board);
   initGmTools(board);
@@ -587,6 +592,15 @@ socket.on('handouts', (list) => {
   emit('handouts');
 });
 socket.on('handout:show', (h) => showHandout(h));
+socket.on('party:notes', ({ text, by }) => {
+  store.partyNotes = text;
+  store.partyNotesBy = by;
+  emit('party-notes');
+});
+socket.on('encounters', (list) => {
+  store.encounters = list;
+  emit('encounters');
+});
 socket.on('gm:notes', ({ text }) => {
   store.notes = text;
 });

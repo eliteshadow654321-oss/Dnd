@@ -3,6 +3,7 @@ import { store, canControl } from './store.js';
 import { send } from './net.js';
 import { $, $$, esc, modal } from './util.js';
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, derive, signed } from './shared/sheet.js';
+import { importCharacter, exportCharacter } from './shared/sheetimport.js';
 
 let adv = '';
 
@@ -10,6 +11,8 @@ export async function openSheet(sceneId, token) {
   const editable = canControl(token);
   let sheet = cleanSheet(token.sheet || blankSheet());
   adv = '';
+  let importing = false;
+  let importMsg = '';
   const html = () => {
     const d = derive(sheet);
     const ro = editable ? '' : 'disabled';
@@ -31,6 +34,14 @@ export async function openSheet(sceneId, token) {
         </div>
         <div class="seg sheet-adv">${[['dis', 'Disadv.'], ['', 'Normal'], ['adv', 'Adv.']].map(([k, l]) => `<button type="button" data-adv="${k}" class="${adv === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       </div>
+      ${importing ? `<div class="sheet-import">
+        <b>Bring in a character</b>
+        <p class="muted">Choose a file exported from Emberhold or Foundry VTT, or paste a character from anywhere as text (ability scores, class and level, AC, HP, skills).</p>
+        <div class="row"><input type="file" id="import-file" accept=".json,.txt,application/json,text/plain" /></div>
+        <textarea id="import-text" rows="6" placeholder="Thorin, level 5 Dwarf Fighter&#10;STR 16 DEX 12 CON 15 INT 10 WIS 13 CHA 8&#10;AC 18, HP 44, Speed 25&#10;Saving throws: Str, Con&#10;Skills: Athletics, Perception"></textarea>
+        ${importMsg ? `<div class="import-msg">${importMsg}</div>` : ''}
+        <div class="row"><button type="button" class="btn" data-act="import-cancel">Cancel</button><button type="button" class="btn primary" data-act="import-go">Import</button></div>
+      </div>` : importMsg ? `<div class="import-msg good">${importMsg}</div>` : ''}
       <p class="muted sheet-tip">Click any ability, save or skill to roll it.${editable ? ' Tick the boxes for proficiencies (twice for expertise).' : ''}</p>
       <div class="abilities">${ABILITIES.map((a) => `
         <div class="ab">
@@ -63,7 +74,7 @@ export async function openSheet(sceneId, token) {
         <label>Notes<textarea name="notes" rows="3" ${ro}>${esc(sheet.notes)}</textarea></label>
       </div>
     </div>
-    <div class="actions"><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
+    <div class="actions">${editable ? '<button type="button" class="btn" data-act="import" title="From a file or pasted text">⬆ Import</button>' : ''}<button type="button" class="btn" data-act="export" title="Save this character as a file">⬇ Export</button><span style="flex:1"></span><button class="btn" value="cancel">Close</button>${editable ? '<button class="btn primary">Save sheet</button>' : ''}</div>`;
   };
 
   const readForm = (form) => {
@@ -91,7 +102,13 @@ export async function openSheet(sceneId, token) {
         form.innerHTML = html();
         form.querySelector('.sheet').scrollTop = scroll;
       };
-      form.addEventListener('change', (e) => {
+      form.addEventListener('change', async (e) => {
+        if (e.target.id === 'import-file') {
+          const file = e.target.files[0];
+          if (file) form.querySelector('#import-text').value = (await file.text()).slice(0, 2_000_000);
+          return;
+        }
+        if (e.target.id === 'import-text') return;
         if (!editable || e.target.matches('textarea')) return;
         readForm(form);
         rerender();
@@ -105,7 +122,37 @@ export async function openSheet(sceneId, token) {
           return;
         }
         if (b.dataset.roll) return roll(token, sheet, b.dataset.roll);
+        if (b.dataset.act === 'export') return download(token, sheet);
         if (!editable) return;
+        if (b.dataset.act === 'import' || b.dataset.act === 'import-cancel') {
+          readForm(form);
+          importing = b.dataset.act === 'import';
+          importMsg = '';
+          rerender();
+          if (importing) form.querySelector('#import-text')?.focus();
+          return;
+        }
+        if (b.dataset.act === 'import-go') {
+          const textBox = form.querySelector('#import-text');
+          try {
+            const r = importCharacter(textBox.value);
+            sheet = r.sheet;
+            const patch = { sheet };
+            for (const k of ['name', 'ac', 'maxHp', 'hp', 'speed', 'attacks']) if (r[k] !== undefined && r[k] !== '') patch[k] = r[k];
+            Object.assign(token, patch);
+            send('token:update', { sceneId, id: token.id, patch });
+            importing = false;
+            importMsg = `Imported from ${esc(r.source)}: ${r.found.map(esc).join(' · ')}. Check it over, then press Save.`;
+          } catch (err) {
+            const keep = textBox.value;
+            importMsg = esc(err.message);
+            rerender();
+            form.querySelector('#import-text').value = keep;
+            return;
+          }
+          rerender();
+          return;
+        }
         readForm(form);
         if (b.dataset.save) {
           const set = new Set(sheet.saves);
@@ -129,6 +176,18 @@ export async function openSheet(sceneId, token) {
     readForm($('#modal form'));
     send('token:update', { sceneId, id: token.id, patch: { sheet } });
   }
+}
+
+function download(token, sheet) {
+  const data = exportCharacter({ ...token, sheet });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(token.name || 'character').replace(/[^\w\- ]+/g, '').trim() || 'character'}.emberhold.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 function roll(token, sheet, what) {

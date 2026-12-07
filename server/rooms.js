@@ -141,13 +141,21 @@ export function viewFor(room, isGM, playerId) {
     players: room.players,
     chat: room.chat.filter((m) => canSeeMessage(m, isGM, playerId)),
     initiative: isGM ? room.initiative : publicInitiative(room.initiative),
-    handouts: (room.handouts || []).filter((h) => isGM || h.shared),
-    ...(isGM ? { notes: room.notes || '', session: room.session || null } : {}),
+    handouts: (room.handouts || []).filter((h) => handoutVisible(h, isGM, playerId)),
+    journal: room.journals?.[playerId] || '',
+    partyNotes: room.partyNotes || '',
+    ...(isGM ? { notes: room.notes || '', session: room.session || null, encounters: room.encounters || [] } : {}),
   };
+}
+
+/** Handouts can go to everyone or to just some players. */
+export function handoutVisible(h, isGM, playerId) {
+  return isGM || (!!h.shared && (!h.to?.length || h.to.includes(playerId)));
 }
 
 export function canSeeMessage(m, isGM, playerId) {
   if (m.to) return m.to === playerId || m.from === playerId;
+  if (m.toList) return isGM || m.toList.includes(playerId);
   return isGM || !m.gmOnly || m.from === playerId;
 }
 

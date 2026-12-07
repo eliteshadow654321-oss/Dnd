@@ -258,3 +258,54 @@ test('voice chat: the server passes connection messages between people on voice'
   assert.equal(gmGot, false);
   [gm, pl, p2].forEach((s) => s.close());
 });
+
+test('handouts can go to just one player, and the journal keeps notes', async () => {
+  const { gm, pl, p2, code } = await table();
+  const { id } = await call(gm, 'handout:save', { title: 'Secret letter', body: 'Meet me at midnight' });
+  let p2Got = false;
+  p2.on('handout:show', () => (p2Got = true));
+  const shown = next(pl, 'handout:show');
+  gm.emit('handout:share', { id, shared: true, to: ['p-f'] });
+  assert.equal((await shown).title, 'Secret letter');
+  await wait(150);
+  assert.equal(p2Got, false, 'the other player does not get it');
+  const p2View = await call(p2, 'table:join', { code, name: 'Sam', playerId: 'p-g' });
+  assert.equal(p2View.state.handouts.length, 0);
+  assert.equal(p2View.state.chat.some((m) => m.handout === id), false, 'nor the chat line about it');
+
+  // shared party notes reach everyone; private notes stay private
+  const notes = next(p2, 'party:notes');
+  pl.emit('party:notes', { text: 'Owe the innkeeper 20 gp' });
+  assert.equal((await notes).text, 'Owe the innkeeper 20 gp');
+  pl.emit('journal:save', { text: 'I think Sam is a spy' });
+  await wait(100);
+  const mine = await call(pl, 'table:join', { code, name: 'Robin', playerId: 'p-f' });
+  assert.equal(mine.state.journal, 'I think Sam is a spy');
+  assert.equal(mine.state.partyNotes, 'Owe the innkeeper 20 gp');
+  const theirs = await call(p2, 'table:join', { code, name: 'Sam', playerId: 'p-g' });
+  assert.equal(theirs.state.journal, '');
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('saved encounters: GM only, kept with the table, placed on the map', async () => {
+  const { gm, pl, p2, code, sceneId } = await table();
+  const saved = next(gm, 'encounters');
+  const r = await call(gm, 'encounter:save', { name: 'Bridge ambush', monsters: [['Goblin', 3], ['Wolf', 1]], level: 2 });
+  assert.ok(r.id);
+  const list = await saved;
+  assert.equal(list[0].name, 'Bridge ambush');
+  assert.deepEqual(list[0].monsters, [['Goblin', 3], ['Wolf', 1]]);
+  const nope = await new Promise((res) => { pl.emit('encounter:save', { name: 'x', monsters: [['Goblin', 1]] }, res); setTimeout(() => res('ignored'), 200); });
+  assert.equal(nope, 'ignored');
+  const plView = await call(pl, 'table:join', { code, name: 'Robin', playerId: 'p-f' });
+  assert.equal(plView.state.encounters, undefined, 'players never see the GM’s plans');
+  let placed = 0;
+  gm.on('token:upsert', () => placed++);
+  gm.emit('encounter:place', { sceneId, monsters: list[0].monsters, x: 5, y: 5 });
+  await wait(200);
+  assert.equal(placed, 4);
+  const after = next(gm, 'encounters');
+  gm.emit('encounter:delete', { id: r.id });
+  assert.equal((await after).length, 0);
+  [gm, pl, p2].forEach((s) => s.close());
+});

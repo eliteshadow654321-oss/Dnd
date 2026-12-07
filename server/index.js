@@ -20,7 +20,7 @@ import { askSage } from './sage.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
 import { ZONE_SHAPES } from '../public/js/shared/zones.js';
 import {
-  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken,
+  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken, handoutVisible,
 } from './rooms.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -657,9 +657,16 @@ io.on('connection', (socket) => {
     socket.to(gmChan()).emit('gm:notes', { text: room.notes });
   });
 
+  // each player gets only the handouts meant for them
+  const eachPlayer = (fn) => {
+    for (const id of io.sockets.adapter.rooms.get(playerChan()) || []) {
+      const sock = io.sockets.sockets.get(id);
+      if (sock) fn(sock, sock.data.playerId);
+    }
+  };
   const sendHandouts = () => {
     io.to(gmChan()).emit('handouts', room.handouts);
-    io.to(playerChan()).emit('handouts', room.handouts.filter((h) => h.shared));
+    eachPlayer((sock, pid) => sock.emit('handouts', room.handouts.filter((h) => handoutVisible(h, false, pid))));
   };
 
   socket.on('handout:save', (data, ack) => {
@@ -685,12 +692,57 @@ io.on('connection', (socket) => {
     const h = (room.handouts || []).find((x) => x.id === data?.id);
     if (!h) return;
     h.shared = data.shared !== false;
+    const to = Array.isArray(data.to) ? [...new Set(data.to.filter((pid) => typeof pid === 'string' && room.players[pid] && !room.players[pid].isGM))].slice(0, 20) : [];
+    if (h.shared) h.to = to;
     touch();
     sendHandouts();
     if (h.shared) {
-      io.to(playerChan()).emit('handout:show', h);
-      pushChat({ from: 'narrator', name: 'Narrator', text: `📜 New handout: ${h.title}`, handout: h.id });
+      eachPlayer((sock, pid) => handoutVisible(h, false, pid) && sock.emit('handout:show', h));
+      const names = to.map((pid) => room.players[pid].name);
+      pushChat({ from: 'narrator', name: 'Narrator', text: `📜 New handout: ${h.title}${names.length ? ` (for ${names.join(', ')})` : ''}`, handout: h.id, ...(to.length ? { toList: to } : {}) });
     }
+  });
+
+  // ----- journal: a private notebook for each player, and one shared by the party -----
+  socket.on('journal:save', (data) => {
+    if (!room || !me) return;
+    room.journals ||= {};
+    room.journals[me.playerId] = typeof data?.text === 'string' ? data.text.slice(0, 20000) : '';
+    touch();
+  });
+
+  socket.on('party:notes', (data) => {
+    if (!room || !me) return;
+    room.partyNotes = typeof data?.text === 'string' ? data.text.slice(0, 30000) : '';
+    room.partyNotesBy = room.players[me.playerId]?.name || '';
+    touch();
+    socket.to(room.code).emit('party:notes', { text: room.partyNotes, by: room.partyNotesBy });
+  });
+
+  // ----- saved encounters: build once, drop on any map later -----
+  socket.on('encounter:save', (data, ack) => {
+    if (!requireGM()) return;
+    const monsters = cleanList(data?.monsters);
+    if (!monsters.length) return typeof ack === 'function' && ack({ error: 'Add some monsters first.' });
+    room.encounters ||= [];
+    const name = str(data?.name, 50) || 'Encounter';
+    let e = room.encounters.find((x) => x.id === data?.id) || room.encounters.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (e) Object.assign(e, { name, monsters, level: Math.round(num(data?.level, 1, 20, 3)) });
+    else {
+      e = { id: newId('e'), name, monsters, level: Math.round(num(data?.level, 1, 20, 3)), ts: Date.now() };
+      room.encounters.unshift(e);
+      room.encounters = room.encounters.slice(0, 60);
+    }
+    touch();
+    io.to(gmChan()).emit('encounters', room.encounters);
+    if (typeof ack === 'function') ack({ id: e.id });
+  });
+
+  socket.on('encounter:delete', (data) => {
+    if (!requireGM()) return;
+    room.encounters = (room.encounters || []).filter((x) => x.id !== data?.id);
+    touch();
+    io.to(gmChan()).emit('encounters', room.encounters);
   });
 
   socket.on('handout:delete', (data) => {
