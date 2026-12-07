@@ -380,7 +380,7 @@ function afterHurt(room, t, damage) {
   const gmOnly = !!t.hidden;
   if (c.down) pushChatFor(room, { from: 'narrator', name: 'Narrator', text: `${t.name} drops to 0 hit points and loses concentration on ${c.spell}.`, gmOnly });
   else {
-    pushChatFor(room, { from: 'narrator', name: t.name, color: t.color, label: `Concentration on ${c.spell} (DC ${c.dc})`, roll: c.roll, gmOnly });
+    pushChatFor(room, { from: 'ai', name: t.name, color: t.color, label: `Concentration on ${c.spell} (DC ${c.dc})`, roll: c.roll, gmOnly });
     pushChatFor(room, { from: 'narrator', name: 'Narrator', text: c.kept ? `${t.name} keeps concentrating on ${c.spell}.` : `${t.name} loses concentration: ${c.spell} ends.`, gmOnly });
   }
   return c;

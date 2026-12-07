@@ -1,7 +1,7 @@
 // "Roll saves" for a spell area on the map: pick the save and damage (or a spell to fill them in),
 // and the table rolls for everyone inside, applies damage, conditions and concentration checks.
 import { store, on, currentScene } from './store.js';
-import { request } from './net.js';
+import { request, send } from './net.js';
 import { esc, modal, toast } from './util.js';
 import { templateGeom } from './shared/areas.js';
 import { tokenInCells, saveMod, spellSave, spellDuration, SAVE_ABILITIES, ABILITY_NAME } from './shared/effects.js';
@@ -24,7 +24,12 @@ async function openArea(drawingId) {
   if (!store.isGM && d.owner !== store.playerId) return toast('Only the person who placed this area, or the GM, can roll for it.', 'error');
   const g = templateGeom(d, s.map);
   const caught = Object.values(s.tokens).filter((t) => tokenInCells(t, g.cells, s.map) && (store.isGM || !t.hidden));
-  if (!caught.length) return toast('Nobody is inside this area yet. Move it over some creatures first.', 'error');
+  if (!caught.length) {
+    const f = await modal(`<h2>Nobody is inside this area</h2><p class="muted">Draw it over some creatures to roll their saves, or remove it.</p>
+      <div class="actions"><button class="btn" value="cancel">Keep it</button><button class="btn danger">Remove area</button></div>`);
+    if (f) send('draw:remove', { sceneId: s.id, ids: [drawingId] });
+    return;
+  }
   // the caster's spell save DC, when they have a sheet
   const mine = Object.values(s.tokens).find((t) => t.owner === store.playerId && t.sheet?.spellAbility);
   const myDc = mine ? derive(cleanSheet(mine.sheet)).spellDC : null;
@@ -43,10 +48,14 @@ async function openArea(drawingId) {
       <label>For how many rounds <input name="rounds" type="number" min="0" max="1000" value="${opts.rounds || ''}" placeholder="until removed" /></label>
     </div>
     <div class="area-who">${caught.map((t) => `<label class="check"><input type="checkbox" name="hit-${t.id}" checked/> ${esc(t.name)} <small class="muted">${ABILITY_NAME[opts.save].slice(0, 3)} save ${signed(saveMod(t, opts.save))}</small></label>`).join('')}</div>
-    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">🎲 Roll saves</button></div>`;
+    <div class="actions"><button type="button" class="btn danger" data-act="remove-area">Remove area</button><span style="flex:1"></span><button class="btn" value="cancel">Cancel</button><button class="btn primary">🎲 Roll saves</button></div>`;
   const f = await modal(html(), {
     onOpen(dlg) {
       const form = dlg.querySelector('form');
+      form.querySelector('[data-act=remove-area]').addEventListener('click', () => {
+        send('draw:remove', { sceneId: s.id, ids: [drawingId] });
+        dlg.close();
+      });
       form.addEventListener('change', (e) => {
         if (e.target.name === 'spell') {
           const sp = SPELLS.find((x) => x.name === e.target.value);

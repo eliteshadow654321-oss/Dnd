@@ -31,6 +31,11 @@ A virtual tabletop for D&D that runs in your browser. Build or import a battle m
 - **Zones with living NPCs.** The GM draws a zone (rectangle, circle or freehand) and picks who lives there: townsfolk, market, tavern crowd, guards, temple, camp or shady folk. NPCs appear, wander inside the zone without ever leaving it, mutter to themselves when heroes pass, and talk back when a player double-clicks one. Each has a name, a job, a look, a manner, a rumor and a secret (only the GM sees the secret). With a Claude key they hold real in-character conversations and remember what was said; without one they answer with built-in lines.
 - **Whispers.** `/w Name message` sends a private message.
 - **Character builder.** "Create a character" in the Tokens tab walks you through ancestry, class, background, ability scores (standard array, point buy or 4d6), skills and expertise, and starting gear, all from the free SRD 5.1. The finished character lands on the map with AC, hit points, attacks, spell slots and a full sheet. "Level up" on the sheet adds hit points, features, spell slots and ability increases for you.
+- **2024 rules too.** The character builder offers the 2014 rules (SRD 5.1) or the 2024 rules (SRD 5.2): the 2024 species, backgrounds that raise your ability scores and give an origin feat, paladins and rangers casting from level 1, and weapon mastery notes. The Rules Sage knows the main 2024 changes.
+- **Import from D&D Beyond.** Paste a public D&D Beyond character link (or its JSON) into Import on the sheet. Scores, skills, saves, spells, slots, HP, AC, coins, gear and features come across.
+- **Combat bookkeeping.** Click a spell area to roll saves for everyone inside: pick the spell (or type the save, DC and damage), and Emberhold rolls each save, applies full or half damage and any condition, with a timer if it lasts. Casting a concentration spell starts concentration; taking damage rolls the Constitution save for you. Conditions and spells count down at the start of each creature's turn.
+- **Session recaps.** The GM can write a recap of the session (fights, who fell, big rolls, spells) into everyone's Journal, by hand or automatically when the session timer stops. If the server has a Claude key and the GM allows it, Claude writes it as a short story instead.
+- **Backups.** The GM downloads the whole campaign, pictures included, as one file, and restores it from the start page on any Emberhold server.
 - **Spells, rests and death saves.** Spellcasters pick their cantrips and spells in the builder (about 150 SRD spells up to 3rd level, each with a short description). The sheet's Spellbook casts them: it spends the right slot, posts the spell to chat and rolls its dice, with cantrips growing at levels 5, 11 and 17. Short rests spend hit dice to heal; long rests bring back hit points, slots and abilities. At 0 hit points the sheet shows death saves, rolled by the table so everyone sees them. Coins live on the sheet too.
 - **Import your character.** On any character sheet, press Import and choose a file exported from Emberhold or Foundry VTT (dnd5e), or paste a character from anywhere as text. Ability scores, class and level, ancestry, AC, HP, speed, saves, skills (with expertise), spell slots, spells and weapons come across. Export saves a character as a file to take to another table.
 - **Journal.** A Journal tab for everyone: every handout you've been given, party notes the whole table can edit, and private notes only you can see. The GM can reveal a handout to everyone or to just some players.
@@ -41,6 +46,8 @@ A virtual tabletop for D&D that runs in your browser. Build or import a battle m
 
 ## Running it
 
+To put it online for free, see [HOSTING.md](HOSTING.md).
+
 You need [Node.js](https://nodejs.org) 20 or newer.
 
 ```bash
@@ -48,9 +55,9 @@ npm install
 npm start
 ```
 
-Then open http://localhost:3000. Create a table, click **Invite players**, and send them the link. For friends outside your home network, host it on any Node-friendly service (Render, Railway, Fly.io, a small VPS) — tables are saved to the `data/` folder.
+Then open http://localhost:3000. Create a table, click **Invite players**, and send them the link. For friends outside your home network, host it online (see [HOSTING.md](HOSTING.md)). Tables are saved to the `data/` folder, or to Postgres when `DATABASE_URL` is set.
 
-Settings (optional): `PORT` (default 3000) and `DATA_DIR` (default `./data`).
+Settings (optional): `PORT` (default 3000), `DATA_DIR` (default `./data`) and `DATABASE_URL` (a Postgres connection string; tables and pictures are kept there instead of on disk).
 
 ### Claude-powered extras (optional)
 
@@ -78,10 +85,8 @@ Voice connects players' browsers directly, using a public STUN server to find ea
 
 ## Coming next
 
-1. Spells that roll saving throws for everyone inside an area
-2. Opportunity attacks and reactions in AI combat
-3. Importing characters from a file
-4. Video for players who want faces as well as voices
+1. Opportunity attacks and reactions in AI combat
+2. Video for players who want faces as well as voices
 
 ## Developing
 

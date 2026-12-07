@@ -35,7 +35,7 @@ function render() {
     html = `<b>Draw</b>${colors()}<span class="muted">Click a drawing to erase it.</span>
       <button class="btn small" data-act="clear-mine">Clear my drawings</button>${store.isGM ? '<button class="btn small danger" data-act="clear-all">Clear all</button>' : ''}`;
   } else if (tool === 'template') {
-    html = `<b>Spell area</b>${seg(SHAPES, store.template, 'shape')}${colors()}<span class="muted">Drag from the caster. Click an area to remove it.</span>
+    html = `<b>Spell area</b>${seg(SHAPES, store.template, 'shape')}${colors()}<span class="muted">Drag from the caster. Click an area to roll saves for everyone in it, or to remove it.</span>
       <button class="btn small" data-act="clear-mine">Clear mine</button>`;
   } else if (tool === 'fog' && store.isGM) {
     const mode = s?.fog?.mode || 'off';

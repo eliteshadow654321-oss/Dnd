@@ -968,9 +968,13 @@ export function createBoard(canvas) {
       const g = templateGeom({ kind: store.template, a: drag.a, b: drag.b }, s.map);
       if (g.len >= 1) {
         send('draw:add', { sceneId: s.id, drawing: { kind: store.template, a: drag.a, b: drag.b, color: drawColor(), template: true } });
-        emit('hint', 'Double-click inside the area to roll saves for everyone caught in it.');
+        emit('hint', 'Click inside the area to roll saves for everyone caught in it, or to remove it.');
+      } else {
+        // a click on an area opens it: roll saves for everyone inside, or remove it
+        const d = drawingAt(s, drag.at.x, drag.at.y);
+        if (d?.template) emit('area', d.id);
+        else removeDrawingAt(s, drag.at);
       }
-      else removeDrawingAt(s, drag.at);
     } else if (drag.kind === 'zone' && s) {
       const z = drag.shape;
       const big = z.shape === 'lasso' ? z.pts.length >= 4 : Math.max(Math.abs(z.b.x - z.a.x), Math.abs(z.b.y - z.a.y)) >= 1;
