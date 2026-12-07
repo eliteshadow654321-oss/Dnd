@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { createMap } from '../public/js/shared/map.js';
 import { generate } from '../public/js/shared/generator.js';
 import { cleanFog } from '../public/js/shared/vision.js';
+import { dbEnabled, saveRoomDb } from './db.js';
 
 export const DATA_DIR = process.env.DATA_DIR || path.resolve('data');
 const ROOM_DIR = path.join(DATA_DIR, 'rooms');
@@ -91,12 +92,18 @@ export function save(room, now = false) {
   clearTimeout(saveTimers.get(room.code));
   const write = () => {
     saveTimers.delete(room.code);
+    if (dbEnabled()) return saveRoomDb(room);
     const tmp = roomFile(room.code) + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(room));
     fs.renameSync(tmp, roomFile(room.code));
   };
   if (now) write();
   else saveTimers.set(room.code, setTimeout(write, 1000));
+}
+
+/** Tables loaded from the database at start-up. */
+export function preloadRooms(list) {
+  for (const r of list) if (r && isValidCode(r.code)) rooms.set(r.code, r);
 }
 
 export function loadedRooms() {

@@ -585,3 +585,4 @@ body:not(.is-gm) .gm-only { display: none !important; }
 .cb-rules { margin-bottom: 8px; }
 .cb-bonus { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12.5px; }
 .cb-bonus label { display: flex; align-items: center; gap: 4px; }
+.restore-row { display: flex; justify-content: center; margin-top: 14px; }

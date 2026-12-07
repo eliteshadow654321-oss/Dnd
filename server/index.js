@@ -21,11 +21,12 @@ import { resolveArea, concentrationCheck, startConcentration, dropConcentration,
 import { templateGeom } from '../public/js/shared/areas.js';
 import { askSage } from './sage.js';
 import { writeRecap } from './recap.js';
+import { initDb, loadAllRooms, flushDb, dbEnabled, saveUploadDb, getUploadDb } from './db.js';
 import { cleanPack, searchLibrary } from '../public/js/shared/packs.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
-import { ZONE_SHAPES } from '../public/js/shared/zones.js';
+import { ZONE_SHAPES, zoneCells } from '../public/js/shared/zones.js';
 import {
-  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken, handoutVisible, librarySummary, libraryFor,
+  publicInitiative, DATA_DIR, preloadRooms, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken, handoutVisible, librarySummary, libraryFor,
 } from './rooms.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -38,6 +39,19 @@ const io = new Server(server, { maxHttpBufferSize: 25e6 });
 
 app.use(express.static(path.resolve('public'), { extensions: ['html'] }));
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', immutable: true }));
+// with a database, pictures live there too: fetch one into the local cache the first time it's asked for
+app.get('/uploads/:name', async (req, res) => {
+  const name = String(req.params.name);
+  if (!dbEnabled() || !/^[a-f0-9]{32}\.(png|jpg|webp|gif)$/.test(name)) return res.status(404).end();
+  try {
+    const row = await getUploadDb(name);
+    if (!row) return res.status(404).end();
+    fs.writeFileSync(path.join(UPLOAD_DIR, name), row.data);
+    res.set('Cache-Control', 'public, max-age=2592000, immutable').type(row.type).send(row.data);
+  } catch {
+    res.status(500).end();
+  }
+});
 // PDF reading happens in the browser, so a book never has to be uploaded whole
 app.use('/vendor/pdfjs', express.static(path.resolve('node_modules/pdfjs-dist/build'), { maxAge: '7d' }));
 
@@ -52,10 +66,139 @@ app.post('/api/upload', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '30
   const name = `${crypto.createHash('sha256').update(req.body).digest('hex').slice(0, 32)}.${ext}`;
   const file = path.join(UPLOAD_DIR, name);
   if (!fs.existsSync(file)) fs.writeFileSync(file, req.body);
+  if (dbEnabled()) saveUploadDb(name, req.headers['content-type'], req.body).catch((err) => console.error('[db] upload not saved', err.message));
   res.json({ url: `/uploads/${name}` });
 });
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+// ---------- campaign backup and restore ----------
+// One file with the whole table and every picture it uses, so it can move to another server.
+app.get('/api/backup', async (req, res) => {
+  const room = getRoom(String(req.query.table || ''));
+  if (!room || typeof req.query.key !== 'string' || req.query.key !== room.gmKey) return res.status(403).json({ error: 'Only the GM can download a backup.' });
+  flushAll();
+  const json = JSON.stringify(room);
+  const uploads = {};
+  for (const name of new Set(json.match(/\/uploads\/[a-f0-9]{32}\.(?:png|jpg|webp|gif)/g) || [])) {
+    const file = name.slice('/uploads/'.length);
+    try {
+      const p = path.join(UPLOAD_DIR, file);
+      if (fs.existsSync(p)) uploads[file] = fs.readFileSync(p).toString('base64');
+      else if (dbEnabled()) {
+        const row = await getUploadDb(file);
+        if (row) uploads[file] = Buffer.from(row.data).toString('base64');
+      }
+    } catch {
+      /* a missing picture shouldn't stop the backup */
+    }
+  }
+  const { gmKey, ...rest } = room;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safe = (room.name || 'table').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40) || 'table';
+  res.set('Content-Disposition', `attachment; filename="${safe}-${stamp}.emberhold-backup.json"`);
+  res.type('application/json').send(JSON.stringify({ emberholdBackup: 1, savedAt: Date.now(), room: rest, uploads }));
+});
+
+app.post('/api/restore', express.json({ limit: '300mb' }), async (req, res) => {
+  const data = req.body;
+  if (!data || data.emberholdBackup !== 1 || !data.room || typeof data.room !== 'object') return res.status(400).json({ error: 'That isn’t an Emberhold backup file.' });
+  let room;
+  try {
+    room = restoreRoom(data.room);
+  } catch (err) {
+    return res.status(400).json({ error: `That backup couldn’t be read: ${err.message}` });
+  }
+  for (const [name, b64] of Object.entries(data.uploads || {})) {
+    const m = /^[a-f0-9]{32}\.(png|jpg|webp|gif)$/.exec(name);
+    if (!m || typeof b64 !== 'string') continue;
+    const buf = Buffer.from(b64, 'base64');
+    if (!buf.length || buf.length > 30 * 1024 * 1024) continue;
+    const file = path.join(UPLOAD_DIR, name);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, buf);
+    if (dbEnabled()) await saveUploadDb(name, `image/${m[1] === 'jpg' ? 'jpeg' : m[1]}`, buf).catch(() => {});
+  }
+  res.json({ ok: true, code: room.code, gmKey: room.gmKey, name: room.name });
+});
+
+const cleanList = (list) => (Array.isArray(list) ? list : [])
+  .map((e) => [str(e?.[0], 50), Math.round(num(e?.[1], 0, 20))])
+  .filter(([n, c]) => n && c > 0)
+  .slice(0, 12);
+
+// Rebuild a table from a backup, cleaning every part the same way live edits are cleaned.
+function restoreRoom(src) {
+  const plain = (o, maxLen = 2000) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).slice(0, 40).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([k, v]) => [String(k).slice(0, 40), typeof v === 'string' ? v.slice(0, maxLen) : v]));
+  const fresh = createRoom(str(src.name, 60) || 'Restored table');
+  const scenes = {};
+  const order = [];
+  for (const id of (Array.isArray(src.sceneOrder) ? src.sceneOrder : Object.keys(src.scenes || {})).slice(0, 60)) {
+    const sc = src.scenes?.[id];
+    const map = sc && validateMap(sc.map);
+    if (!map || typeof id !== 'string' || !/^[\w-]{1,40}$/.test(id)) continue;
+    const s = createScene(str(sc.name, 40) || 'Scene', map);
+    s.id = id;
+    s.fog = cleanFog(sc.fog || {}, map);
+    s.ambience = cleanAmbience(sc.ambience || {});
+    s.drawings = (Array.isArray(sc.drawings) ? sc.drawings : []).slice(0, 300).map((d) => {
+      const c = cleanDrawing(d);
+      if (c) Object.assign(c, { id: str(d.id, 40) || newId('d'), owner: str(d.owner, 40) || null });
+      return c;
+    }).filter(Boolean);
+    for (const t of Object.values(sc.tokens || {}).slice(0, 500)) {
+      if (!t || typeof t !== 'object') continue;
+      const tk = { ...newToken(t, true, null), id: /^[\w-]{1,40}$/.test(t.id || '') ? t.id : newId('t') };
+      if (t.kind === 'npc') {
+        if (t.persona) tk.persona = plain(t.persona, 300);
+        if (Array.isArray(t.talk)) tk.talk = t.talk.slice(-20).map((x) => plain(x, 600));
+        if (typeof t.zoneId === 'string') tk.zoneId = t.zoneId.slice(0, 40);
+        if (typeof t.side === 'string') tk.side = t.side.slice(0, 20);
+      }
+      if (typeof t.concentration === 'string') tk.concentration = t.concentration.slice(0, 40);
+      s.tokens[tk.id] = tk;
+    }
+    s.zones = (Array.isArray(sc.zones) ? sc.zones : []).slice(0, 40).filter((z) => z && ZONE_SHAPES.includes(z.shape)).map((z) => {
+      const pt = (p) => ({ x: num(p?.x, 0, 200), y: num(p?.y, 0, 200) });
+      const zone = { id: str(z.id, 40) || newId('z'), name: str(z.name, 40) || 'Zone', shape: z.shape, theme: str(z.theme, 30) || 'townsfolk', color: color(z.color, '#888888') };
+      if (z.shape === 'lasso') zone.pts = (Array.isArray(z.pts) ? z.pts : []).slice(0, 400).map(pt);
+      else Object.assign(zone, { a: pt(z.a), b: pt(z.b) });
+      zone.cells = zoneCells(map, zone);
+      return zone;
+    });
+    scenes[id] = s;
+    order.push(id);
+  }
+  if (!order.length) throw new Error('it has no maps in it');
+  fresh.scenes = scenes;
+  fresh.sceneOrder = order;
+  fresh.activeScene = order.includes(src.activeScene) ? src.activeScene : order[0];
+  for (const [pid, p] of Object.entries(src.players || {}).slice(0, 50)) {
+    if (!/^[\w-]{1,40}$/.test(pid) || !p) continue;
+    fresh.players[pid] = { name: str(p.name, 30) || 'Player', color: color(p.color, '#888888'), ...(p.isGM ? { isGM: true } : {}) };
+  }
+  fresh.journals = Object.fromEntries(Object.entries(src.journals || {}).filter(([pid, t]) => fresh.players[pid] && typeof t === 'string').map(([pid, t]) => [pid, t.slice(0, 20000)]));
+  fresh.chat = (Array.isArray(src.chat) ? src.chat : []).slice(-300).filter((m) => m && typeof m === 'object').map((m) => ({
+    id: str(m.id, 40) || newId('m'), ts: num(m.ts, 0, 9e15, Date.now()), from: str(m.from, 40), name: str(m.name, 40), color: color(m.color, '#888888'),
+    ...(typeof m.text === 'string' ? { text: m.text.slice(0, 2000) } : {}), ...(m.label ? { label: str(m.label, 60) } : {}),
+    ...(m.roll && Number.isFinite(m.roll.total) ? { roll: { expression: str(m.roll.expression, 200), total: m.roll.total, detail: [], crit: ['success', 'fail'].includes(m.roll.crit) ? m.roll.crit : null } } : {}),
+    ...(m.gmOnly ? { gmOnly: true } : {}), ...(m.to ? { to: str(m.to, 40), toName: str(m.toName, 40) } : {}), ...(m.big ? { big: true } : {}),
+  }));
+  fresh.handouts = (Array.isArray(src.handouts) ? src.handouts : []).slice(0, 100).map((h) => ({
+    id: str(h?.id, 40) || newId('h'), title: str(h?.title, 80) || 'Handout', body: typeof h?.body === 'string' ? h.body.slice(0, 10000) : '',
+    img: typeof h?.img === 'string' && h.img.startsWith('/uploads/') ? h.img.slice(0, 120) : null, shared: !!h?.shared,
+    to: Array.isArray(h?.to) ? h.to.filter((x) => typeof x === 'string').slice(0, 20) : [], ts: num(h?.ts, 0, 9e15, Date.now()),
+  }));
+  fresh.notes = typeof src.notes === 'string' ? src.notes.slice(0, 20000) : '';
+  fresh.partyNotes = typeof src.partyNotes === 'string' ? src.partyNotes.slice(0, 20000) : '';
+  fresh.library = (Array.isArray(src.library) ? src.library : []).slice(0, 40).map((e) => {
+    const pack = cleanPack(e);
+    return pack ? { id: str(e.id, 40) || newId('lib'), ...pack, shared: !!e.shared, ts: num(e.ts, 0, 9e15, Date.now()) } : null;
+  }).filter(Boolean);
+  fresh.encounters = (Array.isArray(src.encounters) ? src.encounters : []).slice(0, 60).map((e) => ({ id: str(e?.id, 40) || newId('e'), name: str(e?.name, 50) || 'Encounter', monsters: cleanList(e?.monsters), level: Math.round(num(e?.level, 1, 20, 3)), ts: num(e?.ts, 0, 9e15, Date.now()) })).filter((e) => e.monsters.length);
+  fresh.recap = { auto: !!src.recap?.auto, ai: !!src.recap?.ai };
+  save(fresh, true);
+  return fresh;
+}
 
 // ---------- helpers ----------
 const str = (v, max = 60) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -1001,11 +1144,6 @@ io.on('connection', (socket) => {
       : `☕ The party catches its breath with a short rest.${lines.length ? ` (${lines.join(', ')})` : ''}` });
   });
 
-  const cleanList = (list) => (Array.isArray(list) ? list : [])
-    .map((e) => [str(e?.[0], 50), Math.round(num(e?.[1], 0, 20))])
-    .filter(([n, c]) => n && c > 0)
-    .slice(0, 12);
-
   socket.on('encounter:test', (data, ack) => {
     if (!requireGM() || typeof ack !== 'function') return;
     const s = scene(room.activeScene);
@@ -1329,13 +1467,26 @@ io.on('connection', (socket) => {
   });
 });
 
+if (process.env.DATABASE_URL) {
+  try {
+    await initDb();
+    const list = await loadAllRooms();
+    preloadRooms(list);
+    console.log(`  Using the database: ${list.length} table${list.length === 1 ? '' : 's'} loaded.`);
+  } catch (err) {
+    console.error('Could not connect to the database in DATABASE_URL:', err.message);
+    process.exit(1);
+  }
+}
+
 server.listen(PORT, () => {
   console.log(`\n  Emberhold is running → http://localhost:${PORT}\n`);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
+  process.on(sig, async () => {
     flushAll();
+    await flushDb();
     process.exit(0);
   });
 }

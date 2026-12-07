@@ -15,7 +15,7 @@
       <header class="brand-hero">
         <div class="brand-mark" aria-hidden="true"></div>
         <h1>Emberhold</h1>
-        <p class="tagline">Your table, ready in seconds. Build a battle map in one click, invite friends with a link, and play. No downloads, no accounts.</p>
+        <p class="tagline">Your table, ready in seconds. Build or import a battle map, invite friends with a link, and play. No downloads, no accounts.</p>
       </header>
       <div class="lobby-cards three">
         <form id="create-form" class="card">
@@ -47,6 +47,7 @@
         <h3>Your tables</h3>
         <ul></ul>
       </div>
+      <div class="restore-row"><button type="button" class="btn small" id="restore-btn" title="Bring back a table from a backup file the GM downloaded">⬆ Restore a table from a backup</button><input type="file" id="restore-file" accept=".json,application/json" hidden /></div>
       <p id="lobby-error" class="error" role="alert"></p>
     </div>
   </section>

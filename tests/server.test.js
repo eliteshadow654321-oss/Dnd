@@ -129,7 +129,7 @@ async function table() {
   const plJoin = await call(pl, 'table:join', { code: created.code, name: 'Robin', playerId: 'p-f' });
   const p2 = await connect();
   await call(p2, 'table:join', { code: created.code, name: 'Sam', playerId: 'p-g' });
-  return { gm, pl, p2, sceneId: gmJoin.state.activeScene, plJoin, code: created.code };
+  return { gm, pl, p2, sceneId: gmJoin.state.activeScene, plJoin, code: created.code, gmKey: created.gmKey };
 }
 
 test('fog of war: GM turns it on, the party shares what it has explored', async () => {
@@ -442,4 +442,36 @@ test('spell areas roll saves for everyone inside; damage tests concentration; ef
   assert.deepEqual(t.effects, []);
   assert.ok(chat.some((m) => /prone ends on Goblin B/.test(m.text || '')));
   [gm, pl, p2].forEach((s) => s.close());
+});
+
+test('campaign backup: GM downloads one file with pictures, and restores it as a new table', async () => {
+  const { gm, pl, p2, sceneId, code, gmKey } = await table();
+  const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+  const up = await (await fetch(`${URL}/api/upload?table=${code}`, { method: 'POST', headers: { 'content-type': 'image/png' }, body: png })).json();
+  const added = next(gm, 'token:upsert');
+  gm.emit('token:add', { sceneId, token: { name: 'Painted Ogre', x: 2, y: 2, img: up.url, hp: 59, maxHp: 59 } });
+  await added;
+  await call(gm, 'handout:save', { title: 'Old map', body: 'X marks the spot' });
+  await wait(100);
+  // players can't download it
+  assert.equal((await fetch(`${URL}/api/backup?table=${code}&key=nope`)).status, 403);
+  const res = await fetch(`${URL}/api/backup?table=${code}&key=${encodeURIComponent(gmKey)}`);
+  assert.equal(res.status, 200);
+  const backup = await res.json();
+  assert.equal(backup.emberholdBackup, 1);
+  assert.ok(!('gmKey' in backup.room), 'the GM key stays out of the file');
+  assert.ok(backup.uploads[up.url.slice('/uploads/'.length)]);
+
+  // a tampered token is cleaned on the way in
+  const sc = Object.values(backup.room.scenes)[0];
+  Object.values(sc.tokens)[0].hp = 'lots';
+  const r = await (await fetch(`${URL}/api/restore`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(backup) })).json();
+  assert.ok(r.ok && r.code && r.gmKey && r.code !== code);
+  const back = await call(gm, 'table:join', { code: r.code, name: 'GM', playerId: 'gm-f', gmKey: r.gmKey });
+  const s = back.state.scenes[back.state.activeScene];
+  const ogre = Object.values(s.tokens).find((t) => t.name === 'Painted Ogre');
+  assert.ok(ogre && Number.isFinite(ogre.hp));
+  assert.ok(back.state.handouts.some((h) => h.title === 'Old map'));
+  assert.equal((await fetch(`${URL}/api/restore`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"hello":1}' })).status, 400);
+  [gm, pl, p2].forEach((x) => x.close());
 });

@@ -81,6 +81,31 @@ $('#recent').addEventListener('click', (e) => {
   join(code, name);
 });
 
+// restore a table from a backup file: it comes back as a new table, with you as its GM
+$('#restore-btn').addEventListener('click', () => $('#restore-file').click());
+$('#restore-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  $('#lobby-error').textContent = '';
+  const btn = $('#restore-btn');
+  btn.disabled = true;
+  btn.textContent = 'Restoring…';
+  try {
+    const res = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await file.text() });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || 'That backup could not be restored.');
+    rememberTable(body.code, { gmKey: body.gmKey, name: body.name });
+    const name = LS.get('name', '') || 'Game Master';
+    join(body.code, name);
+  } catch (err) {
+    $('#lobby-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⬆ Restore a table from a backup';
+  }
+});
+
 $('#create-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -147,6 +172,7 @@ let joined = null;
 async function join(code, name) {
   $('#lobby-error').textContent = '';
   const res = await request('table:join', { code, name, playerId, gmKey: tables[code]?.gmKey });
+  store.gmKey = tables[code]?.gmKey || null;
   if (!res?.ok) {
     $('#lobby-error').textContent = res?.error || 'Could not join.';
     showLobby();

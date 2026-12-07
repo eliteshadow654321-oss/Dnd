@@ -586,6 +586,11 @@ function tableHtml() {
       <div class="row"><button class="btn small" id="recap-now">📜 Write a recap now</button></div>
     </div>
     <div class="panel-box">
+      <b>Backup</b>
+      <p class="muted" style="margin:0;font-size:12px">Save the whole campaign (maps, tokens, sheets, handouts, notes, library and pictures) as one file. Keep it somewhere safe; “Restore a table from a backup” on the start page brings it back, on this server or any other.</p>
+      <div class="row"><button class="btn small" id="backup-now">⬇ Download backup</button></div>
+    </div>
+    <div class="panel-box">
       <b>Rest the party</b>
       <div class="row"><button class="btn" data-rest="short">☕ Short rest</button><button class="btn" data-rest="long">🌙 Long rest</button></div>
       <p class="muted" style="margin:0;font-size:12px">Short rest: each hero heals a quarter of their HP. Long rest: full HP and spell uses back, and unconscious, poisoned and exhausted are cleared.</p>
@@ -603,6 +608,14 @@ function bindTable(panel) {
   };
   $('#recap-auto')?.addEventListener('change', recapSettings);
   $('#recap-ai')?.addEventListener('change', recapSettings);
+  $('#backup-now')?.addEventListener('click', () => {
+    if (!store.gmKey) return toast('Open this table from the browser you created it in to download a backup.', 'error');
+    const a = document.createElement('a');
+    a.href = `/api/backup?table=${encodeURIComponent(store.code)}&key=${encodeURIComponent(store.gmKey)}`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  });
   $('#recap-now')?.addEventListener('click', async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
