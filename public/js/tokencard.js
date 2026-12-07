@@ -3,7 +3,8 @@ import { store, on, currentScene, canControl, emit } from './store.js';
 import { send } from './net.js';
 import { $, esc, initials, modal } from './util.js';
 import { conditionColor } from './board.js';
-import { tokenForm } from './sidebar.js';
+import { tokenForm, myTurn } from './sidebar.js';
+import { attacksOf } from './shared/combat.js';
 
 const CONDITIONS = [
   'blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible', 'paralyzed',
@@ -20,6 +21,8 @@ export function initTokenCard() {
   on('tokens', render);
   on('scene-view', render);
   on('players', render);
+  on('initiative', render);
+  on('targeting', render);
 }
 
 function render() {
@@ -29,6 +32,8 @@ function render() {
   card.hidden = !t;
   if (!t) return;
   const mine = canControl(t);
+  const init = store.initiative;
+  const isTurn = mine && init.active && init.entries[init.turn]?.tokenId === t.id && (t.owner === store.playerId || store.isGM);
   const frac = t.maxHp > 0 ? Math.max(0, Math.min(1, t.hp / t.maxHp)) : 1;
   const barColor = frac > 0.5 ? 'var(--good)' : frac > 0.25 ? '#e0b84a' : 'var(--danger)';
   const owner = store.players[t.owner];
@@ -57,6 +62,11 @@ function render() {
         <button class="btn small" data-act="heal" style="color:#9fe6b2">Heal</button>
       </div>
     </div>` : ''}
+    ${mine ? `${isTurn ? '<div class="turn-banner">⚔ Your turn — move, then pick an attack and click a target</div>' : ''}
+    <div class="attacks">${attacksOf(t).map((a, i) => `<button class="atk-btn ${store.targeting?.attackerId === t.id && store.targeting.attackIndex === i ? 'on' : ''}" data-atk="${i}" ${a.uses !== undefined && a.uses <= 0 ? 'disabled' : ''}>
+        <b>${a.kind === 'heal' ? '✚' : a.range > 1 ? '🏹' : '⚔'} ${esc(a.name)}</b>
+        <small>${a.kind === 'heal' ? `heals ${esc(a.damage)}` : `+${a.bonus} to hit · ${esc(a.damage)}`} · ${a.range > 1 ? `${a.range * 5} ft` : 'melee'}${a.count > 1 ? ` · ×${a.count}` : ''}${a.uses !== undefined ? ` · ${a.uses} left` : ''}</small></button>`).join('')}
+      ${isTurn ? '<button class="btn small primary" data-act="end-turn">End my turn ✓</button>' : ''}</div>` : ''}
     <div class="conds">${(mine && showAll ? CONDITIONS : t.conditions || []).map((c) => {
       const on = (t.conditions || []).includes(c);
       return `<button class="cond ${on ? 'on' : ''}" data-cond="${c}" style="${on ? `background:${conditionColor(c)};${['invisible', 'paralyzed', 'stunned'].includes(c) ? '' : 'color:#fff'}` : ''}" ${mine ? '' : 'disabled'}>${c}</button>`;
@@ -83,8 +93,22 @@ async function onClick(e, s, t) {
     patch({ conditions: [...set] });
     return;
   }
+  if (b.dataset.atk !== undefined) {
+    const i = Number(b.dataset.atk);
+    const a = attacksOf(t)[i];
+    if (store.targeting?.attackerId === t.id && store.targeting.attackIndex === i) store.targeting = null;
+    else {
+      store.targeting = { attackerId: t.id, attackIndex: i, range: a.range, heal: a.kind === 'heal' };
+      emit('hint', `${a.name}: click ${a.kind === 'heal' ? 'an ally to heal' : 'a target'} on the map. Esc cancels.`);
+    }
+    emit('targeting');
+    return;
+  }
   const amt = Math.abs(Number($('#hp-amt')?.value) || 0);
   switch (b.dataset.act) {
+    case 'end-turn':
+      send('initiative:end-turn');
+      break;
     case 'conds':
       showAll = !showAll;
       render();

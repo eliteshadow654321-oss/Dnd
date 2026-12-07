@@ -3,6 +3,8 @@ import { store, on, emit, currentScene, canControl } from './store.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { GENERATORS } from './shared/generator.js';
+import { MONSTERS } from './shared/bestiary.js';
+import { request } from './net.js';
 
 let board;
 
@@ -29,6 +31,7 @@ export function initSidebar(b) {
   on('players', renderParty);
   on('selection', renderPartySelection);
   on('initiative', renderTurns);
+  on('ai', renderTurns);
   on('scenes', () => {
     renderScenes();
     renderParty();
@@ -104,10 +107,14 @@ export function renderChatMessage(m, fresh) {
   if (m.from === 'system') {
     div.className = 'msg system';
     div.textContent = m.text;
+  } else if (m.from === 'narrator') {
+    div.className = `msg narrator ${m.big ? 'big' : ''}`;
+    div.innerHTML = m.name && m.name !== 'Narrator' ? `<span class="who" style="color:${m.color || 'var(--ember-2)'}">${esc(m.name)}</span> ${esc(m.text)}` : esc(m.text);
   } else {
     div.className = 'msg';
     const head = `<span class="who" style="color:${m.color || 'var(--text)'}">${esc(m.name)}</span><span class="time">${timeAgo(m.ts)}</span>${m.gmOnly ? '<span class="secret-tag">secret</span>' : ''}`;
-    if (m.roll) div.innerHTML = head + rollHtml(m.roll, m.label);
+    if (m.roll && 'hit' in m) div.innerHTML = head + attackHtml(m);
+    else if (m.roll) div.innerHTML = head + rollHtml(m.roll, m.label);
     else div.innerHTML = `${head}<div>${esc(m.text)}</div>`;
   }
   log.append(div);
@@ -118,6 +125,18 @@ export function renderChatMessage(m, fresh) {
     document.body.append(f);
     setTimeout(() => f.remove(), 1000);
   }
+}
+
+function attackHtml(m) {
+  const r = m.roll;
+  const kept = r.detail[0].rolls.filter((x) => x.kept)[0]?.value;
+  const dice = r.detail[0].rolls.map((x) => (x.kept ? `<b>${x.value}</b>` : `<s>${x.value}</s>`)).join(' ');
+  const cls = kept === 20 ? 'crit-success' : kept === 1 ? 'crit-fail' : '';
+  return `<div class="roll attack-roll ${cls}">
+    <span class="label"><b>${esc(m.label)}</b></span>
+    <span class="breakdown">🎲 ${dice} ${r.total - (kept ?? 0) >= 0 ? '+' : '−'} ${Math.abs(r.total - (kept ?? 0))} = ${r.total} → ${m.hit ? (kept === 20 ? '<span class="max">CRIT!</span>' : '<span class="max">hit</span>') : '<span class="min">miss</span>'}</span>
+    <span class="total ${m.hit ? '' : 'miss'}">${m.hit ? m.dmg?.total ?? '' : '✕'}</span>
+    ${m.hit && m.dmg ? `<span class="expr">damage ${esc(m.dmg.expression)}</span>` : ''}</div>`;
 }
 
 function rollHtml(r, label) {
@@ -142,20 +161,7 @@ function rollHtml(r, label) {
 
 // ---------------------------------------------------------------- tokens
 const COLORS = ['#c0392b', '#d35400', '#d4a017', '#27ae60', '#16a085', '#2980b9', '#8e44ad', '#7f8c8d', '#2c3e50', '#e07ac2'];
-export const MONSTERS = [
-  { name: 'Goblin', hp: 7, ac: 15, initMod: 2, color: '#5c8a3a' },
-  { name: 'Kobold', hp: 5, ac: 12, initMod: 2, color: '#a8642a' },
-  { name: 'Bandit', hp: 11, ac: 12, initMod: 1, color: '#7f6a4f' },
-  { name: 'Guard', hp: 11, ac: 16, initMod: 1, color: '#4a6a8a' },
-  { name: 'Skeleton', hp: 13, ac: 13, initMod: 2, color: '#c8c2b0' },
-  { name: 'Zombie', hp: 22, ac: 8, initMod: -2, color: '#6b7a4a' },
-  { name: 'Wolf', hp: 11, ac: 13, initMod: 2, color: '#6d6d72' },
-  { name: 'Orc', hp: 15, ac: 13, initMod: 1, color: '#4f6b3a' },
-  { name: 'Giant Spider', hp: 26, ac: 14, initMod: 3, color: '#3a2a3a', size: 2 },
-  { name: 'Ogre', hp: 59, ac: 11, initMod: -1, color: '#8a6a3a', size: 2 },
-  { name: 'Owlbear', hp: 59, ac: 13, initMod: 1, color: '#7a5a3a', size: 2 },
-  { name: 'Troll', hp: 84, ac: 15, initMod: 1, color: '#3f6a4a', size: 2 },
-];
+export { MONSTERS };
 
 function tokenDot(t) {
   return t.img
@@ -189,7 +195,7 @@ function renderParty() {
     b.addEventListener('click', () => {
       const m = MONSTERS[b.dataset.monster];
       const count = Object.values(s.tokens).filter((t) => t.name.startsWith(m.name)).length;
-      placeToken({ ...m, maxHp: m.hp, name: count ? `${m.name} ${count + 1}` : m.name, kind: 'monster' });
+      placeToken({ ...m, maxHp: m.hp, attacks: m.attacks.map((a) => ({ ...a })), name: count ? `${m.name} ${count + 1}` : m.name, kind: 'monster' });
     }),
   );
   panel.querySelectorAll('[data-token]').forEach((el) =>
@@ -254,6 +260,15 @@ export async function tokenForm(existing) {
           ${[['pc', 'Player character'], ['npc', 'NPC'], ['monster', 'Monster']].map(([v, n]) => `<option value="${v}" ${t.kind === v ? 'selected' : ''}>${n}</option>`).join('')}
         </select></label>` : '<span></span>'}
       </div>
+      <label>Speed (ft)<input name="speed" type="number" value="${t.speed ?? 30}" min="0" max="120" step="5" /></label>
+      <label>Attacks <span class="muted" style="font-weight:400">name · to-hit bonus · damage · reach/range in ft</span>
+        <div style="display:grid;gap:6px" id="atk-rows">${[0, 1, 2].map((k) => {
+          const a = (t.attacks || [])[k] || {};
+          return `<div class="row" style="gap:6px"><input name="an${k}" placeholder="${k ? '' : 'Longsword'}" value="${esc(a.name || '')}" style="flex:2" />
+            <input name="ab${k}" type="number" placeholder="+5" value="${a.bonus ?? ''}" style="flex:0 0 58px" />
+            <input name="ad${k}" placeholder="1d8+3" value="${esc(a.damage || '')}" style="flex:1" />
+            <input name="ar${k}" type="number" placeholder="5" step="5" value="${a.range ? a.range * 5 : ''}" style="flex:0 0 62px" /></div>`;
+        }).join('')}</div></label>
       ${store.isGM ? `<label>Controlled by<select name="owner"><option value="">Just me (GM)</option>${playersOpts}</select></label>` : ''}
       <label>Color<div class="color-row" id="color-row">${COLORS.map((c) => `<button type="button" class="color-dot ${c === color ? 'on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div></label>
       <label>Picture (optional)<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="tok-img" /></label>
@@ -285,6 +300,14 @@ export async function tokenForm(existing) {
   const data = {
     name: f.get('name'), maxHp, ac: Number(f.get('ac')) || 0, initMod: Number(f.get('initMod')) || 0,
     size: Number(f.get('size')) || 1, color, img,
+    speed: Number(f.get('speed')) || 30,
+    attacks: [0, 1, 2].map((k) => {
+      const name = (f.get(`an${k}`) || '').trim();
+      const damage = (f.get(`ad${k}`) || '').trim().split(' ').join('');
+      if (!name || !damage) return null;
+      const prev = (t.attacks || [])[k] || {};
+      return { ...prev, name, damage, bonus: Number(f.get(`ab${k}`)) || 0, range: Math.max(1, Math.round((Number(f.get(`ar${k}`)) || 5) / 5)) };
+    }).filter(Boolean),
   };
   if (store.isGM) {
     data.kind = f.get('kind');
@@ -323,6 +346,17 @@ function renderTurns() {
       }).join('') : '<div class="empty">Nobody has rolled initiative yet.</div>'}</div>
       ${store.isGM && init.active ? '<button class="btn small danger" id="end-combat">End combat</button>' : ''}
     </div>
+    ${myTurn() ? '<button class="btn primary" id="end-turn">✓ End my turn</button>' : ''}
+    ${store.isGM ? `<div class="panel-box">
+      <label class="check"><input type="checkbox" id="ai-enemies" ${store.ai.enemies ? 'checked' : ''}/> <b>AI controls the monsters</b></label>
+      <p class="muted" style="margin:0;font-size:12.5px">On their turn, monsters move around walls, pick targets and attack on their own. ${store.ai.claude ? 'Claude is choosing their tactics and giving them a voice.' : 'Using the built-in tactics engine.'}</p>
+    </div>
+    <div class="section-title">Encounter simulator</div>
+    <div class="panel-box">
+      <p class="muted" style="margin:0;font-size:12.5px">Is this fight too easy or deadly? Play it out hundreds of times with the AI running both sides, using the tokens on this map.</p>
+      <div class="row"><button class="btn" id="sim-run">📊 Test this fight</button><button class="btn" id="sim-watch">▶ Watch it play out</button></div>
+      <div id="sim-result"></div>
+    </div>` : ''}
     <div class="section-title">Roll initiative</div>
     <div class="list">
       ${store.isGM ? `<button class="btn" id="init-monsters">Roll for all creatures</button>` : ''}
@@ -343,6 +377,11 @@ function renderTurns() {
     set({ active: true, turn: 0, round: 1 });
     send('chat', { text: '⚔️ Roll for initiative! Combat begins.' });
   });
+  panel.querySelector('#end-turn')?.addEventListener('click', () => send('initiative:end-turn'));
+  panel.querySelector('#ai-enemies')?.addEventListener('change', (e) => send('ai:set', { enemies: e.target.checked }));
+  panel.querySelector('#sim-run')?.addEventListener('click', runSimulation);
+  panel.querySelector('#sim-watch')?.addEventListener('click', () => send('sim:watch'));
+  if (lastSim) showSim(lastSim);
   panel.querySelector('#end-combat')?.addEventListener('click', () => set({ active: false, turn: 0, round: 1, entries: [] }));
   panel.querySelector('#next-turn')?.addEventListener('click', () => nextTurn(1));
   panel.querySelector('#prev-turn')?.addEventListener('click', () => nextTurn(-1));
@@ -361,6 +400,40 @@ function renderTurns() {
     }),
   );
   renderInitStrip();
+}
+
+export function myTurn() {
+  const init = store.initiative;
+  if (!init.active) return false;
+  const e = init.entries[init.turn];
+  const t = store.scenes[store.activeScene]?.tokens[e?.tokenId];
+  return !!t && t.owner === store.playerId;
+}
+
+let lastSim = null;
+async function runSimulation() {
+  const box = $('#sim-result');
+  box.innerHTML = '<div class="muted">Running battles…</div>';
+  const res = await request('sim:run', { runs: 300 });
+  lastSim = res;
+  showSim(res);
+}
+
+function showSim(res) {
+  const box = $('#sim-result');
+  if (!box) return;
+  if (res.error) {
+    box.innerHTML = `<div class="sim-card"><span class="muted">${esc(res.error)}</span></div>`;
+    return;
+  }
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const colors = { Easy: '#5fc77a', Medium: '#e0b84a', Hard: '#e8873d', Deadly: '#e05a4a' };
+  box.innerHTML = `<div class="sim-card">
+    <div class="sim-verdict" style="color:${colors[res.verdict]}">${res.verdict}</div>
+    <div class="sim-line"><b>${pct(res.winRate)}</b> of fights won by the party</div>
+    <div class="sim-line">Based on <b>${res.runs}</b> simulated fights. Lasts about <b>${res.avgRounds.toFixed(1)}</b> rounds · party ends with <b>${pct(res.partyHpLeft)}</b> of its HP</div>
+    ${res.downs.map((d) => `<div class="sim-bar"><span>${esc(d.name)} goes down</span><i style="--w:${pct(d.rate)}"></i><b>${pct(d.rate)}</b></div>`).join('')}
+  </div>`;
 }
 
 export function nextTurn(dir) {
@@ -387,8 +460,9 @@ function renderInitStrip() {
   strip.innerHTML = `<span class="round">Round ${init.round}</span>${init.entries.map((e, k) => {
     const t = s?.tokens[e.tokenId];
     return `<span class="init-chip ${k === init.turn ? 'current' : ''}"><span class="dot" style="background:${t?.color || '#555'}">${esc(initials(e.name))}</span>${esc(e.name)}</span>`;
-  }).join('')}${store.isGM ? '<button class="btn small primary" id="strip-next">Next ▶</button>' : ''}`;
+  }).join('')}${myTurn() ? '<button class="btn small primary" id="strip-end">End my turn ✓</button>' : store.isGM ? '<button class="btn small primary" id="strip-next">Next ▶</button>' : ''}`;
   strip.querySelector('#strip-next')?.addEventListener('click', () => nextTurn(1));
+  strip.querySelector('#strip-end')?.addEventListener('click', () => send('initiative:end-turn'));
   strip.querySelector('.current')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 

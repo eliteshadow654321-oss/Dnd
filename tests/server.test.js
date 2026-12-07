@@ -98,3 +98,25 @@ test('wrong table code is a friendly error', async () => {
   assert.match(res.error, /couldn't find/);
   s.close();
 });
+
+test('solo adventure: heroes, monsters, range checks, and the simulator', async () => {
+  const s = await connect();
+  const made = await call(s, 'solo:create', { heroes: ['fighter', 'wizard'], playerId: 'solo-1' });
+  assert.ok(made.ok);
+  const joined = await call(s, 'table:join', { code: made.code, name: 'Solo', playerId: 'solo-1', gmKey: made.gmKey });
+  assert.equal(joined.state.ai.enemies, true);
+  const scene = joined.state.scenes[joined.state.activeScene];
+  const tokens = Object.values(scene.tokens);
+  const heroes = tokens.filter((t) => t.kind === 'pc');
+  const monsters = tokens.filter((t) => t.kind === 'monster');
+  assert.equal(heroes.length, 2);
+  assert.ok(heroes.every((h) => h.owner === 'solo-1' && h.attacks.length));
+  assert.ok(monsters.length >= 4, 'several monster groups');
+  assert.equal(new Set(monsters.map((m) => m.name)).size, monsters.length, 'monster names are unique');
+  const far = monsters[0];
+  const res = await call(s, 'attack:make', { attackerId: heroes[0].id, targetId: far.id, attackIndex: 0 });
+  assert.match(res.error, /Out of range/);
+  const sim = await call(s, 'sim:run', { runs: 20 });
+  assert.ok(sim.runs >= 20 && ['Easy', 'Medium', 'Hard', 'Deadly'].includes(sim.verdict));
+  s.close();
+});

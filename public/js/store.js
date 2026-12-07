@@ -14,6 +14,8 @@ export const store = {
   chat: [],
   initiative: { entries: [], turn: 0, round: 1, active: false },
   selected: null, // token id
+  ai: { enemies: false, party: false, claude: false, solo: false },
+  targeting: null, // { attackerId, attackIndex, range }
   tool: 'select',
   build: { terrain: 1, brush: 1, prop: 'tree', mode: 'paint' },
 };

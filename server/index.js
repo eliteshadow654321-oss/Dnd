@@ -8,6 +8,12 @@ import { Server } from 'socket.io';
 import { roll } from '../public/js/shared/dice.js';
 import { validateMap, validateProp, resizeMap, createMap, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
 import { generate, GENERATORS } from '../public/js/shared/generator.js';
+import { parse as parseDice } from '../public/js/shared/dice.js';
+import { simulate, resolveAttack, attacksOf, gap, lineOfSight, sideOf, alive, narrate } from '../public/js/shared/combat.js';
+import { HEROES } from '../public/js/shared/bestiary.js';
+import { maybeRunAI, advanceTurn } from './ai.js';
+import { brainEnabled } from './brain.js';
+import { buildSoloScene, spottedGroup } from './solo.js';
 import {
   publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage,
 } from './rooms.js';
@@ -69,11 +75,34 @@ function cleanTokenPatch(patch, isGM) {
   if ('ac' in patch) out.ac = Math.round(num(patch.ac, 0, 50));
   if ('size' in patch) out.size = num(patch.size, 0.5, 6, 1);
   if ('initMod' in patch) out.initMod = Math.round(num(patch.initMod, -10, 20));
+  if ('speed' in patch) out.speed = Math.round(num(patch.speed, 0, 120, 30) / 5) * 5;
+  if ('attacks' in patch && Array.isArray(patch.attacks)) out.attacks = patch.attacks.slice(0, 6).map(cleanAttack).filter(Boolean);
   if (isGM) {
     if ('owner' in patch) out.owner = typeof patch.owner === 'string' ? patch.owner.slice(0, 40) : null;
     if ('hidden' in patch) out.hidden = !!patch.hidden;
     if ('kind' in patch) out.kind = ['pc', 'npc', 'monster'].includes(patch.kind) ? patch.kind : 'monster';
+    if ('group' in patch) out.group = str(patch.group, 40) || null;
   }
+  return out;
+}
+
+function cleanAttack(a) {
+  if (!a || typeof a !== 'object') return null;
+  const damage = str(a.damage, 40) || '1d6';
+  try {
+    parseDice(damage);
+  } catch {
+    return null;
+  }
+  const out = {
+    name: str(a.name, 30) || 'Attack',
+    bonus: Math.round(num(a.bonus, -5, 20)),
+    damage,
+    range: Math.round(num(a.range, 1, 60, 1)),
+  };
+  if (a.count) out.count = Math.round(num(a.count, 1, 4, 1));
+  if (a.kind === 'heal') out.kind = 'heal';
+  if (a.uses !== undefined && a.uses !== null && a.uses !== '') out.uses = Math.round(num(a.uses, 0, 20));
   return out;
 }
 
@@ -81,11 +110,82 @@ function newToken(data, isGM, playerId) {
   const base = {
     id: newId('t'),
     name: 'Token', x: 0, y: 0, size: 1, color: '#c0392b', img: null,
-    hp: 10, maxHp: 10, tempHp: 0, ac: 10, initMod: 0, conditions: [],
+    hp: 10, maxHp: 10, tempHp: 0, ac: 10, initMod: 0, speed: 30, attacks: [], conditions: [],
     owner: isGM ? null : playerId, hidden: false, kind: isGM ? 'monster' : 'pc',
   };
   return { ...base, ...cleanTokenPatch(data, isGM), ...(isGM ? {} : { owner: playerId, hidden: false, kind: 'pc' }) };
 }
+
+
+// ---------- broadcasting helpers (shared by players' actions and the AI) ----------
+const gmChanOf = (room) => `${room.code}:gm`;
+const playerChanOf = (room) => `${room.code}:players`;
+
+/** Send to the GM (everything) and to players (only if visible & on the active scene). */
+function emitScopedFor(room, event, sceneId, payload, visibleToPlayers = true) {
+  io.to(gmChanOf(room)).emit(event, payload);
+  if (visibleToPlayers && sceneId === room.activeScene) io.to(playerChanOf(room)).emit(event, payload);
+}
+
+function emitTokenFor(room, sceneId, token, prevHidden = token.hidden) {
+  io.to(gmChanOf(room)).emit('token:upsert', { sceneId, token });
+  if (sceneId !== room.activeScene) return;
+  if (token.hidden) {
+    if (!prevHidden) io.to(playerChanOf(room)).emit('token:remove', { sceneId, id: token.id });
+  } else io.to(playerChanOf(room)).emit('token:upsert', { sceneId, token });
+}
+
+function pushChatFor(room, msg) {
+  const full = { id: newId('m'), ts: Date.now(), ...msg };
+  room.chat.push(full);
+  if (room.chat.length > 300) room.chat.splice(0, room.chat.length - 300);
+  for (const s of io.sockets.adapter.rooms.get(room.code) || []) {
+    const sock = io.sockets.sockets.get(s);
+    if (sock && canSeeMessage(full, sock.data.isGM, sock.data.playerId)) sock.emit('chat:new', full);
+  }
+  save(room);
+  return full;
+}
+
+function sendInitiativeFor(room) {
+  io.to(gmChanOf(room)).emit('initiative', room.initiative);
+  io.to(playerChanOf(room)).emit('initiative', publicInitiative(room.initiative));
+}
+
+function sendPlayersFor(room) {
+  const online = new Set();
+  for (const s of io.sockets.adapter.rooms.get(room.code) || []) online.add(io.sockets.sockets.get(s)?.data.playerId);
+  for (const [id, p] of Object.entries(room.players)) p.online = online.has(id);
+  io.to(room.code).emit('players', room.players);
+}
+
+function aiInfo(room) {
+  return { enemies: !!room.ai?.enemies, party: !!room.ai?.party, claude: brainEnabled(), solo: !!room.solo };
+}
+
+function startCombat(room, fighters) {
+  const entries = fighters.map((t) => {
+    const r = roll(`1d20${(t.initMod || 0) >= 0 ? '+' : ''}${t.initMod || 0}`);
+    return { tokenId: t.id, name: t.name, value: r.total, hidden: t.hidden };
+  }).sort((a, b) => b.value - a.value);
+  room.initiative = { entries, turn: 0, round: 1, active: true };
+  pushChatFor(room, { from: 'narrator', name: 'Narrator', text: `⚔️ Roll for initiative! ${entries.map((e) => `${e.hidden ? 'Unknown creature' : e.name} ${e.value}`).join(' · ')}` });
+  save(room);
+  sendInitiativeFor(room);
+  maybeRunAI(room, broadcast);
+}
+
+function checkSpottedFor(room, scene) {
+  if (room.initiative.active) return;
+  const group = spottedGroup(scene);
+  if (!group?.length) return;
+  const heroes = Object.values(scene.tokens).filter((t) => sideOf(t) === 'party' && alive(t));
+  const name = group[0].groupName;
+  pushChatFor(room, { from: 'narrator', name: 'Narrator', big: true, text: `${name ? `${name}! ` : ''}${group.length === 1 ? `${group[0].name} spots you` : `${group.length} enemies spot you`}. Combat begins!` });
+  startCombat(room, [...heroes, ...group]);
+}
+
+const broadcast = { emitScoped: emitScopedFor, emitToken: emitTokenFor, pushChat: pushChatFor, sendInitiative: sendInitiativeFor };
 
 // ---------- realtime ----------
 io.on('connection', (socket) => {
@@ -98,47 +198,35 @@ io.on('connection', (socket) => {
   const scene = (id) => room?.scenes[id];
   const touch = () => save(room);
 
-  /** Send to GM (everything) and to players (only if visible & on the active scene). */
-  function emitScoped(event, sceneId, payload, visibleToPlayers = true) {
-    io.to(gmChan()).emit(event, payload);
-    if (visibleToPlayers && sceneId === room.activeScene) io.to(playerChan()).emit(event, payload);
-  }
-
-  function emitToken(sceneId, token, prevHidden = token.hidden) {
-    io.to(gmChan()).emit('token:upsert', { sceneId, token });
-    if (sceneId !== room.activeScene) return;
-    if (token.hidden) {
-      if (!prevHidden) io.to(playerChan()).emit('token:remove', { sceneId, id: token.id });
-    } else io.to(playerChan()).emit('token:upsert', { sceneId, token });
-  }
-
-  function pushChat(msg) {
-    const full = { id: newId('m'), ts: Date.now(), ...msg };
-    room.chat.push(full);
-    if (room.chat.length > 300) room.chat.splice(0, room.chat.length - 300);
-    for (const s of io.sockets.adapter.rooms.get(room.code) || []) {
-      const sock = io.sockets.sockets.get(s);
-      if (sock && canSeeMessage(full, sock.data.isGM, sock.data.playerId)) sock.emit('chat:new', full);
-    }
-    touch();
-    return full;
-  }
-
-  function sendInitiative() {
-    io.to(gmChan()).emit('initiative', room.initiative);
-    io.to(playerChan()).emit('initiative', publicInitiative(room.initiative));
-  }
-
-  function sendPlayers() {
-    const online = new Set();
-    for (const s of io.sockets.adapter.rooms.get(room.code) || []) online.add(io.sockets.sockets.get(s)?.data.playerId);
-    for (const [id, p] of Object.entries(room.players)) p.online = online.has(id);
-    io.to(room.code).emit('players', room.players);
-  }
+  const emitScoped = (...a) => emitScopedFor(room, ...a);
+  const emitToken = (...a) => emitTokenFor(room, ...a);
+  const pushChat = (msg) => pushChatFor(room, msg);
+  const sendInitiative = () => sendInitiativeFor(room);
+  const sendPlayers = () => sendPlayersFor(room);
+  const checkSpotted = (s) => checkSpottedFor(room, s);
 
   socket.on('table:create', (data, ack) => {
     if (typeof ack !== 'function') return;
     const r = createRoom(str(data?.name, 60) || 'Our adventure');
+    ack({ ok: true, code: r.code, gmKey: r.gmKey });
+  });
+
+  socket.on('solo:create', (data, ack) => {
+    if (typeof ack !== 'function') return;
+    const keys = (Array.isArray(data?.heroes) ? data.heroes : []).filter((k) => HEROES.some((h) => h.key === k)).slice(0, 4);
+    const playerId = str(data?.playerId, 40);
+    if (!keys.length || !playerId) return ack({ ok: false, error: 'Pick at least one hero.' });
+    const r = createRoom(str(data?.name, 60) || 'Solo adventure');
+    const built = buildSoloScene(keys, playerId, data?.difficulty === 'hard' ? 'hard' : 'normal', Math.floor(Math.random() * 1e9));
+    const s = r.scenes[r.activeScene];
+    s.name = 'The Forgotten Halls';
+    s.map = built.map;
+    s.tokens = built.tokens;
+    r.solo = true;
+    r.ai = { enemies: true, party: false };
+    r.chat.push({ id: newId('m'), ts: Date.now(), from: 'narrator', name: 'Narrator', big: true,
+      text: 'Torchlight flickers on wet stone as you descend into the Forgotten Halls. Somewhere ahead, something is waiting. Explore by dragging your heroes. When enemies spot you, combat begins and the AI fights back.' });
+    save(r, true);
     ack({ ok: true, code: r.code, gmKey: r.gmKey });
   });
 
@@ -169,7 +257,8 @@ io.on('connection', (socket) => {
     socket.join(room.code);
     socket.join(isGM ? gmChan() : playerChan());
     touch();
-    ack({ ok: true, isGM, playerId, state: viewFor(room, isGM, playerId) });
+    ack({ ok: true, isGM, playerId, state: { ...viewFor(room, isGM, playerId), ai: aiInfo(room) } });
+    if (room.initiative.active) maybeRunAI(room, broadcast);
     sendPlayers();
   });
 
@@ -332,6 +421,8 @@ io.on('connection', (socket) => {
     Object.assign(t, cleanTokenPatch(data.patch, me.isGM));
     touch();
     emitToken(s.id, t, prevHidden);
+    if (room.solo && s.id === room.activeScene && ('x' in (data.patch || {}) || 'y' in (data.patch || {}))) checkSpotted(s);
+    if ('hp' in (data.patch || {}) && room.initiative.active) maybeRunAI(room, broadcast);
   });
 
   socket.on('token:remove', (data) => {
@@ -398,6 +489,7 @@ io.on('connection', (socket) => {
     room.initiative.entries.sort((a, b) => b.value - a.value);
     touch();
     sendInitiative();
+    maybeRunAI(room, broadcast);
   });
 
   socket.on('initiative:set', (data) => {
@@ -414,6 +506,80 @@ io.on('connection', (socket) => {
     };
     touch();
     sendInitiative();
+    maybeRunAI(room, broadcast);
+  });
+
+  // ----- combat actions -----
+  socket.on('initiative:end-turn', () => {
+    if (!room || !me) return;
+    const init = room.initiative;
+    const entry = init.entries[init.turn];
+    const t = room.scenes[room.activeScene]?.tokens[entry?.tokenId];
+    if (!init.active || (!me.isGM && t?.owner !== me.playerId)) return;
+    advanceTurn(room);
+    touch();
+    sendInitiative();
+    maybeRunAI(room, broadcast);
+  });
+
+  socket.on('ai:set', (data) => {
+    if (!requireGM()) return;
+    room.ai = { ...(room.ai || {}), enemies: !!data?.enemies };
+    touch();
+    io.to(room.code).emit('ai', aiInfo(room));
+    maybeRunAI(room, broadcast);
+  });
+
+  socket.on('attack:make', (data, ack) => {
+    const reply = (r) => typeof ack === 'function' && ack(r);
+    const s = room && me && scene(room.activeScene);
+    const attacker = s?.tokens[data?.attackerId];
+    const target = s?.tokens[data?.targetId];
+    if (!attacker || !target) return reply({ error: 'Pick a target on the map.' });
+    if (!me.isGM && attacker.owner !== me.playerId) return reply({ error: "That isn't your character." });
+    const attack = attacksOf(attacker)[Number(data.attackIndex) || 0];
+    if (!attack) return reply({ error: 'Unknown attack.' });
+    if (attack.uses !== undefined && attack.uses <= 0) return reply({ error: `${attack.name} is used up.` });
+    const g = gap(attacker, target);
+    if (g > attack.range) return reply({ error: `Out of range: ${target.name} is ${g * 5} ft away and ${attack.name} reaches ${attack.range * 5} ft.` });
+    if (attack.range > 1 && !lineOfSight(s.map, attacker, target)) return reply({ error: `You can't see ${target.name} from there.` });
+    const tokens = Object.values(s.tokens);
+    const prevHidden = target.hidden;
+    if (attack.uses !== undefined && attack.kind !== 'heal') attack.uses -= 1;
+    const ev = resolveAttack(attacker, target, attack, tokens, s.map);
+    const byId = (id) => s.tokens[id];
+    if (ev.type === 'attack') {
+      pushChat({ from: me.playerId, name: attacker.name, color: attacker.color, label: `${attack.name} vs ${target.name}${me.isGM || !target.hidden ? ` (AC ${target.ac})` : ''}`, roll: ev.toHit, dmg: ev.dmgRoll ? { total: ev.damage, expression: ev.dmgRoll.expression } : null, hit: ev.hit });
+    }
+    const text = narrate(ev, byId);
+    if (text) pushChat({ from: 'narrator', name: 'Narrator', text });
+    touch();
+    emitToken(s.id, target, prevHidden);
+    emitToken(s.id, attacker);
+    reply({ ok: true });
+    maybeRunAI(room, broadcast);
+  });
+
+  socket.on('sim:run', (data, ack) => {
+    if (!requireGM() || typeof ack !== 'function') return;
+    const s = scene(room.activeScene);
+    const tokens = Object.values(s.tokens);
+    const started = Date.now();
+    const result = simulate(tokens, s.map, Math.round(num(data?.runs, 10, 1000, 300)));
+    ack({ ...result, ms: Date.now() - started });
+  });
+
+  socket.on('sim:watch', () => {
+    if (!requireGM()) return;
+    const s = scene(room.activeScene);
+    const fighters = Object.values(s.tokens).filter((t) => sideOf(t) !== 'neutral' && alive(t));
+    if (!fighters.some((t) => sideOf(t) === 'party') || !fighters.some((t) => sideOf(t) === 'enemy')) {
+      return socket.emit('toast', { kind: 'error', text: 'Put at least one player character and one monster on the map first.' });
+    }
+    room.ai = { ...(room.ai || {}), enemies: true, party: true };
+    io.to(room.code).emit('ai', aiInfo(room));
+    pushChat({ from: 'narrator', name: 'Narrator', text: 'Simulation: the AI takes control of both sides. Watch how the fight plays out!', big: true });
+    startCombat(room, fighters);
   });
 
   socket.on('table:rename', (data) => {

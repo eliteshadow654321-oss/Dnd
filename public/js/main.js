@@ -5,6 +5,7 @@ import { $, $$, esc, toast, initials, modal } from './util.js';
 import { initSidebar, renderChatMessage } from './sidebar.js';
 import { initBuildPanel } from './buildpanel.js';
 import { initTokenCard } from './tokencard.js';
+import { HEROES } from './shared/bestiary.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -85,6 +86,46 @@ $('#create-form').addEventListener('submit', async (e) => {
   join(res.code, name);
 });
 
+// ---- solo
+const soloPick = new Set(['fighter']);
+let soloDiff = 'normal';
+function renderHeroes() {
+  $('#hero-pick').innerHTML = HEROES.map((h) => `<button type="button" class="hero ${soloPick.has(h.key) ? 'on' : ''}" data-hero="${h.key}">
+      <b>${esc(h.title)}</b><small>${esc(h.blurb)}</small><span class="stats">${h.hp} HP · AC ${h.ac}</span></button>`).join('');
+}
+renderHeroes();
+$('#hero-pick').addEventListener('click', (e) => {
+  const k = e.target.closest('[data-hero]')?.dataset.hero;
+  if (!k) return;
+  if (soloPick.has(k)) {
+    if (soloPick.size > 1) soloPick.delete(k);
+  } else soloPick.add(k);
+  renderHeroes();
+});
+$('#solo-diff').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-diff]');
+  if (!b) return;
+  soloDiff = b.dataset.diff;
+  $$('#solo-diff button').forEach((x) => x.classList.toggle('on', x === b));
+});
+$('#solo-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = new FormData(e.target).get('name').trim();
+  if (!name) return;
+  LS.set('name', name);
+  const res = await request('solo:create', { heroes: [...soloPick], playerId, name: 'Solo: The Forgotten Halls', difficulty: soloDiff });
+  if (!res?.ok) return ($('#lobby-error').textContent = res?.error || 'Could not start the adventure.');
+  rememberTable(res.code, { gmKey: res.gmKey, name: 'Solo: The Forgotten Halls' });
+  await join(res.code, name);
+  const heroes = Object.values(currentScene()?.tokens || {}).filter((t) => t.kind === 'pc');
+  if (heroes[0]) {
+    store.selected = heroes[0].id;
+    emit('selection', heroes[0].id);
+    setTimeout(() => board.centerOn(heroes[0].x + 0.5, heroes[0].y + 0.5), 50);
+    hint('Drag your heroes to explore. Combat starts when a monster spots you.', 8000);
+  }
+});
+
 $('#join-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -139,6 +180,7 @@ function loadState(state, first) {
   store.viewScene = store.isGM && prevView && state.scenes[prevView] ? prevView : state.activeScene;
   store.chat = state.chat;
   store.initiative = state.initiative;
+  if (state.ai) store.ai = state.ai;
   if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
   emit('state', { first, sceneChanged: prevView !== store.viewScene });
 }
@@ -392,6 +434,10 @@ socket.on('chat:new', (msg) => {
 socket.on('ping', (p) => {
   if (p.sceneId !== store.viewScene) return;
   board?.addPing(p);
+});
+socket.on('ai', (ai) => {
+  store.ai = ai;
+  emit('ai');
 });
 socket.on('initiative', (init) => {
   store.initiative = init;

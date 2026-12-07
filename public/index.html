@@ -11,19 +11,29 @@
   <!-- ======================= Lobby ======================= -->
   <section id="lobby" class="lobby">
     <div class="embers" aria-hidden="true"></div>
-    <div class="lobby-inner">
+    <div class="lobby-inner wide">
       <header class="brand-hero">
         <div class="brand-mark" aria-hidden="true"></div>
         <h1>Emberhold</h1>
         <p class="tagline">Your table, ready in seconds. Build a battle map in one click, invite friends with a link, and play. No downloads, no accounts.</p>
       </header>
-      <div class="lobby-cards">
+      <div class="lobby-cards three">
         <form id="create-form" class="card">
           <h2>Start a new table</h2>
           <p class="muted">You'll be the Game Master. We'll make you a starter dungeon to play with.</p>
           <label>Table name<input name="table" placeholder="The Sunless Citadel" maxlength="60" /></label>
           <label>Your name<input name="name" placeholder="Dungeon Master" maxlength="30" required /></label>
           <button class="btn primary big" type="submit">Create table</button>
+        </form>
+        <form id="solo-form" class="card">
+          <h2>Play solo</h2>
+          <p class="muted">No group tonight? Pick your heroes and explore a dungeon. The AI runs the monsters.</p>
+          <div class="hero-pick" id="hero-pick"></div>
+          <div class="row" style="justify-content:space-between">
+            <div class="seg" id="solo-diff"><button type="button" data-diff="normal" class="on">Normal</button><button type="button" data-diff="hard">Hard</button></div>
+          </div>
+          <label>Your name<input name="name" placeholder="Your name" maxlength="30" required /></label>
+          <button class="btn primary big" type="submit">Start adventure</button>
         </form>
         <form id="join-form" class="card">
           <h2>Join a table</h2>

@@ -1,6 +1,6 @@
 // The battle map: drawing, camera, and every click/drag on the table.
 import { store, emit, on, currentScene, canControl } from './store.js';
-import { send } from './net.js';
+import { send, request } from './net.js';
 import { terrainTile, terrainColor, wallTexture, PROP_ART, cellHash } from './textures.js';
 import { autoWall, idx, inBounds, WALL } from './shared/map.js';
 
@@ -183,6 +183,7 @@ export function createBoard(canvas) {
       ctx.restore();
     }
 
+    if (store.targeting) drawRange(s, t);
     drawTokens(s, t);
     drawOverlays(map, t);
 
@@ -249,6 +250,31 @@ export function createBoard(canvas) {
     ctx.restore();
   }
 
+  function drawRange(s, t) {
+    const a = s.tokens[store.targeting.attackerId];
+    if (!a) return;
+    const size = a.size || 1;
+    const r = store.targeting.range;
+    ctx.fillStyle = store.targeting.heal ? 'rgba(95,199,122,0.10)' : 'rgba(224,90,74,0.10)';
+    ctx.strokeStyle = store.targeting.heal ? 'rgba(95,199,122,0.7)' : 'rgba(240,120,90,0.7)';
+    ctx.lineWidth = 2 / cam.z;
+    ctx.fillRect(a.x - r, a.y - r, size + 2 * r, size + 2 * r);
+    ctx.strokeRect(a.x - r, a.y - r, size + 2 * r, size + 2 * r);
+    const pulse = 0.5 + 0.5 * Math.sin(t / 250);
+    for (const tk of Object.values(s.tokens)) {
+      if (tk.id === a.id && !store.targeting.heal) continue;
+      const ts = tk.size || 1;
+      const dx = Math.max(0, a.x - (tk.x + ts - 1), tk.x - (a.x + size - 1));
+      const dy = Math.max(0, a.y - (tk.y + ts - 1), tk.y - (a.y + size - 1));
+      if (Math.max(dx, dy) > r) continue;
+      ctx.strokeStyle = store.targeting.heal ? `rgba(95,199,122,${0.5 + pulse * 0.5})` : `rgba(255,90,70,${0.5 + pulse * 0.5})`;
+      ctx.lineWidth = 0.07;
+      ctx.beginPath();
+      ctx.arc(tk.x + ts / 2, tk.y + ts / 2, ts * 0.45 + 0.12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
   function tokenPos(tk) {
     let d = display.get(tk.id);
     if (!d) {
@@ -274,6 +300,10 @@ export function createBoard(canvas) {
       const cy = p.y + size / 2;
       ctx.save();
       if (tk.hidden) ctx.globalAlpha = 0.45;
+      if (tk.kind !== 'pc' && tk.maxHp > 0 && tk.hp <= 0) {
+        ctx.globalAlpha = 0.55;
+        ctx.filter = 'grayscale(1)';
+      }
       if (tk.id === activeTurn) {
         const pulse = 0.5 + 0.5 * Math.sin(t / 300);
         ctx.strokeStyle = `rgba(255,196,90,${0.4 + pulse * 0.5})`;
@@ -479,6 +509,19 @@ export function createBoard(canvas) {
       startBuild(tool, cell, e);
       return;
     }
+    // picking a target for an attack
+    if (store.targeting) {
+      const target = tokenAt(w.x, w.y);
+      const tgt = store.targeting;
+      store.targeting = null;
+      emit('targeting');
+      if (target && (target.id !== tgt.attackerId || tgt.heal)) {
+        request('attack:make', { attackerId: tgt.attackerId, targetId: target.id, attackIndex: tgt.attackIndex }).then((res) => {
+          if (res?.error) emit('toast', { text: res.error, kind: 'error' });
+        });
+      }
+      return;
+    }
     // select / move
     const tk = tokenAt(w.x, w.y);
     if (tk) {
@@ -500,7 +543,7 @@ export function createBoard(canvas) {
     if (!drag) {
       const tk = tokenAt(pointer.wx, pointer.wy);
       hoverToken = tk?.id || null;
-      canvas.style.cursor = spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'grab' : 'pointer') : cursorFor(store.tool);
+      canvas.style.cursor = store.targeting ? (tk ? 'crosshair' : 'not-allowed') : spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'grab' : 'pointer') : cursorFor(store.tool);
       return;
     }
     if (drag.pan) {
@@ -607,7 +650,12 @@ export function createBoard(canvas) {
         return;
       }
     }
-    if (e.key === 'Escape') select(null);
+    if (e.key === 'Escape') {
+      if (store.targeting) {
+        store.targeting = null;
+        emit('targeting');
+      } else select(null);
+    }
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space') spaceDown = false;

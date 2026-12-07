@@ -12,6 +12,9 @@ A virtual tabletop for D&D that runs in your browser. Make a battle map in one c
 - **Dice.** One-click dice tray with advantage/disadvantage and modifiers, or type `/r 2d6+3 for Longsword`. Rolls happen on the server so nobody can fudge them. Secret GM rolls (`/gr`). Natural 20s get a little celebration.
 - **Turn order.** Roll initiative for everyone in one click; the order sorts itself and the current turn glows on the map.
 - **Scenes.** Prep the next map while players are still exploring this one, then move everyone over.
+- **Solo play.** No group tonight? Pick one to four heroes (Fighter, Rogue, Wizard, Cleric) and explore a generated dungeon. Monster groups wait in the rooms ahead; when one spots you, initiative is rolled and the AI fights back.
+- **AI-controlled monsters.** Turn on "AI controls the monsters" and enemies take their own turns: they path around walls, archers keep their distance, they gang up on the wounded, and cowards flee when a fight turns. Players attack by picking an attack on their token and clicking a target; the server rolls to hit and damage.
+- **Encounter simulator.** "Test this fight" plays the battle on your map hundreds of times with AI on both sides, then tells you how often the party wins, how long it lasts, who goes down, and whether it's Easy, Medium, Hard or Deadly. "Watch it play out" runs one fight live on the map.
 - **Measuring and pings.** Ruler shows distance in feet. Ping a spot for everyone (GM can shift-click to pull everyone's view there).
 
 ## Running it
@@ -26,6 +29,10 @@ npm start
 Then open http://localhost:3000. Create a table, click **Invite players**, and send them the link. For friends outside your home network, host it on any Node-friendly service (Render, Railway, Fly.io, a small VPS) — tables are saved to the `data/` folder.
 
 Settings (optional): `PORT` (default 3000) and `DATA_DIR` (default `./data`).
+
+### Smarter monsters with Claude (optional)
+
+Monsters work out of the box with the built-in tactics engine. If the server has Anthropic credentials, Claude also picks each monster's move from the legal options and gives it a line of in-character narration. Sign in once with `ant auth login` on the machine running the server, or set `ANTHROPIC_API_KEY`. If Claude is slow or unavailable, the built-in AI takes over for that turn, so the game never stalls. `AI_BRAIN=off` turns it off, and `AI_PACE_MS` changes how fast AI turns play out (default 650).
 
 ## Keyboard shortcuts
 
@@ -47,12 +54,13 @@ Settings (optional): `PORT` (default 3000) and `DATA_DIR` (default `./data`).
 2. Ambient sound and weather effects (rain, snow, fog, embers)
 3. A built-in AI helper for rules questions
 4. Voice chat at the table
+5. Spells with saving throws and areas, and opportunity attacks
 
 ## Developing
 
 ```bash
 npm run dev   # restarts the server when files change
-npm test      # dice, map generators, and server permission tests
+npm test      # dice, map generators, combat AI, and server tests
 ```
 
-The server is Node + Express + Socket.IO (`server/`). The client is plain JavaScript modules with an HTML canvas, no build step (`public/`). Code shared by both — dice, map model, generators — lives in `public/js/shared/`.
+The server is Node + Express + Socket.IO (`server/`). The client is plain JavaScript modules with an HTML canvas, no build step (`public/`). Code shared by both — dice, map model, generators, the combat engine and AI (`combat.js`), and the creature list (`bestiary.js`) — lives in `public/js/shared/`. Live AI turns run in `server/ai.js`, the optional Claude brain is `server/brain.js`, and solo dungeons come from `server/solo.js`.
