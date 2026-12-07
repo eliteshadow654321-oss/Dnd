@@ -72,6 +72,7 @@ export function lightsOf(map) {
     const r = LIGHT_PROPS[p.type];
     if (r) lights.push({ x: Math.floor(p.x), y: Math.floor(p.y), r: Math.round(r * (p.scale || 1)), kind: p.type });
   }
+  for (const l of map.lights || []) lights.push({ x: l.x, y: l.y, r: l.r, kind: 'light', color: l.color });
   for (let i = 0; i < map.floor.length; i++) {
     if (map.floor[i] === 7) lights.push({ x: i % map.w, y: Math.floor(i / map.w), r: 1, kind: 'lava' });
   }

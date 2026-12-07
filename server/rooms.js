@@ -144,9 +144,22 @@ export function viewFor(room, isGM, playerId) {
     handouts: (room.handouts || []).filter((h) => handoutVisible(h, isGM, playerId)),
     journal: room.journals?.[playerId] || '',
     partyNotes: room.partyNotes || '',
+    library: librarySummary(room, isGM),
     ...(isGM ? { notes: room.notes || '', session: room.session || null, encounters: room.encounters || [] } : {}),
   };
 }
+
+/** What the library looks like from one seat: the GM sees every pack, players only shared ones. Entries are fetched when needed. */
+export function librarySummary(room, isGM) {
+  return (room.library || []).filter((p) => isGM || p.shared).map((p) => ({
+    id: p.id, name: p.name, source: p.source, shared: !!p.shared, ts: p.ts,
+    counts: { monsters: p.monsters.length, spells: p.spells.length, items: p.items.length, tables: p.tables.length, docs: p.docs.length },
+    monsters: p.monsters.map((m) => [m.name, m.cr]),
+    tables: p.tables.map((t) => t.name),
+  }));
+}
+
+export const libraryFor = (room, isGM) => (room.library || []).filter((p) => isGM || p.shared);
 
 /** Handouts can go to everyone or to just some players. */
 export function handoutVisible(h, isGM, playerId) {

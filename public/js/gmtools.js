@@ -8,6 +8,9 @@ import { placeToken } from './sidebar.js';
 import { SOUND_LABELS, WEATHER_LABELS } from './ambience.js';
 import { ZONE_THEMES } from './shared/zones.js';
 import { setTool } from './main.js';
+import { libraryHtml, bindLibrary, libraryMonsters } from './library.js';
+
+const findMonster = (name) => MONSTERS.find((m) => m.name === name) || libraryMonsters().find((m) => m.name === name);
 
 const SECTIONS = [
   ['mood', '🌧 Atmosphere'],
@@ -16,6 +19,7 @@ const SECTIONS = [
   ['monsters', '📖 Monsters'],
   ['notes', '📝 Notes'],
   ['handouts', '📜 Handouts'],
+  ['library', '📚 Library'],
   ['table', '🛠 Table'],
 ];
 let section = 'mood';
@@ -44,6 +48,7 @@ export function initGmTools(b) {
   });
   on('tokens', () => store.isGM && section === 'encounter' && renderPartyLine());
   on('encounters', () => store.isGM && section === 'encounter' && render());
+  on('library', () => store.isGM && (section === 'library' || section === 'encounter') && render());
   on('session', renderTimer);
   for (const evt of ['fog', 'ambience', 'zones', 'scene-view']) on(evt, () => store.isGM && section === 'mood' && render());
   setInterval(renderTimer, 20_000);
@@ -56,14 +61,14 @@ function render() {
   if (!panel) return;
   const scroll = panel.scrollTop;
   panel.innerHTML = `<div class="gm-nav">${SECTIONS.map(([k, label]) => `<button class="chip ${k === section ? 'on' : ''}" data-sec="${k}">${label}</button>`).join('')}</div>
-    <div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, table: tableHtml })[section]()}</div>`;
+    <div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, library: libraryHtml, table: tableHtml })[section]()}</div>`;
   panel.querySelectorAll('[data-sec]').forEach((b) =>
     b.addEventListener('click', () => {
       section = b.dataset.sec;
       render();
     }),
   );
-  ({ mood: bindMood, tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, table: bindTable })[section](panel);
+  ({ mood: bindMood, tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, library: (p) => bindLibrary(p, { addToEncounter }), table: bindTable })[section](panel);
   panel.scrollTop = scroll;
 }
 
@@ -231,12 +236,12 @@ function encounterHtml() {
   const size = partySizeOverride ?? (party.length || 4);
   const rows = encounter
     .map((e, k) => {
-      const m = MONSTERS.find((x) => x.name === e.name);
+      const m = findMonster(e.name);
       return `<div class="enc-row"><b>${esc(e.name)}</b><span class="muted">CR ${crLabel(m.cr)}</span>
         <span class="row" style="flex:none;gap:4px"><button class="btn small" data-dec="${k}">−</button><span class="enc-count">${e.count}</span><button class="btn small" data-inc="${k}">+</button></span></div>`;
     })
     .join('');
-  const rating = rateEncounter(encounter.map((e) => ({ cr: MONSTERS.find((m) => m.name === e.name).cr, count: e.count })), { level: partyLevel, size });
+  const rating = rateEncounter(encounter.map((e) => ({ cr: findMonster(e.name).cr, count: e.count })), { level: partyLevel, size });
   const colors = { Trivial: '#7f8c8d', Easy: '#5fc77a', Medium: '#e0b84a', Hard: '#e8873d', Deadly: '#e05a4a', '—': '#555' };
   const t = rating.thresholds;
   const max = Math.max(t.deadly * 1.25, rating.adjusted);
@@ -249,7 +254,7 @@ function encounterHtml() {
       <div class="muted" style="font-size:12px" id="party-line">${party.length ? `${party.length} hero${party.length === 1 ? '' : 'es'} on the map: ${party.map((p) => esc(p.name)).join(', ')}` : 'No heroes on the map yet. The simulator needs them.'}</div>
     </div>
     <div class="panel-box">
-      <div class="row"><select id="enc-add"><option value="">＋ Add a monster…</option>${MONSTERS.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} (CR ${crLabel(m.cr)})</option>`).join('')}</select></div>
+      <div class="row"><select id="enc-add"><option value="">＋ Add a monster…</option><optgroup label="SRD">${MONSTERS.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} (CR ${crLabel(m.cr)})</option>`).join('')}</optgroup>${(store.library || []).filter((p) => p.monsters.length).map((p) => `<optgroup label="${esc(p.name)}">${p.monsters.slice(0, 400).map(([n, cr]) => `<option value="${esc(n)}">${esc(n)} (CR ${crLabel(cr)})</option>`).join('')}</optgroup>`).join('')}</select></div>
       <div class="row" style="gap:6px"><span class="muted" style="font-size:12px;flex:none">Random:</span>${['Easy', 'Medium', 'Hard', 'Deadly'].map((d) => `<button class="btn small" data-random="${d}">${d}</button>`).join('')}</div>
       ${rows || '<div class="empty" style="padding:6px">Add monsters or roll a random encounter.</div>'}
       ${encounter.length ? `
@@ -303,7 +308,7 @@ function randomEncounter(difficulty) {
     const list = [{ name: leader.name, count: 1 }];
     if (minion.name !== leader.name) list.push({ name: minion.name, count: 0 });
     for (let k = 0; k < 7; k++) {
-      const rate = () => rateEncounter(list.filter((e) => e.count).map((e) => ({ cr: MONSTERS.find((m) => m.name === e.name).cr, count: e.count })), { level: partyLevel, size }).adjusted;
+      const rate = () => rateEncounter(list.filter((e) => e.count).map((e) => ({ cr: findMonster(e.name).cr, count: e.count })), { level: partyLevel, size }).adjusted;
       if (rate() >= target) break;
       list[list.length - 1].count++;
       if (rate() >= ceiling) {
@@ -312,10 +317,20 @@ function randomEncounter(difficulty) {
       }
     }
     const final = list.filter((e) => e.count);
-    const adj = rateEncounter(final.map((e) => ({ cr: MONSTERS.find((m) => m.name === e.name).cr, count: e.count })), { level: partyLevel, size }).adjusted;
+    const adj = rateEncounter(final.map((e) => ({ cr: findMonster(e.name).cr, count: e.count })), { level: partyLevel, size }).adjusted;
     if (adj >= target && adj < ceiling) return final;
   }
   return [{ name: 'Goblin', count: Math.max(1, size) }];
+}
+
+function addToEncounter(name) {
+  const row = encounter.find((x) => x.name === name);
+  if (row) row.count++;
+  else encounter.push({ name, count: 1 });
+  lastTest = null;
+  section = 'encounter';
+  render();
+  toast(`${name} added to the encounter`, 'good');
 }
 
 function bindEncounter(panel) {
@@ -372,7 +387,7 @@ function bindEncounter(panel) {
   const saved = (id) => (store.encounters || []).find((e) => e.id === id);
   panel.querySelectorAll('[data-enc-load]').forEach((b) => b.addEventListener('click', () => {
     const e = saved(b.dataset.encLoad);
-    encounter = e.monsters.filter(([n]) => MONSTERS.some((m) => m.name === n)).map(([name, count]) => ({ name, count }));
+    encounter = e.monsters.filter(([n]) => findMonster(n)).map(([name, count]) => ({ name, count }));
     if (e.level) partyLevel = e.level;
     lastTest = null;
     render();

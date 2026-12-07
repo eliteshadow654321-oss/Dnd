@@ -482,3 +482,18 @@ body:not(.is-gm) .gm-only { display: none !important; }
 .sheet-import .row:first-of-type { justify-content: flex-start; }
 .import-msg { font-size: 12.5px; color: #f2b8a8; background: rgba(224, 90, 74, 0.12); border-radius: 8px; padding: 7px 10px; }
 .import-msg.good { color: #bfe8c9; background: rgba(95, 199, 122, 0.12); margin: 10px 0 0; }
+.import-box { margin-top: 10px; border: 1px dashed rgba(240, 164, 58, 0.45); background: rgba(240, 164, 58, 0.05); border-radius: 11px; padding: 10px; display: grid; gap: 6px; }
+.import-box p { margin: 0; font-size: 12px; line-height: 1.4; }
+
+/* ---------- library ---------- */
+.lib-intro p { margin: 4px 0 10px; font-size: 12.5px; line-height: 1.45; }
+.lib-ico { background: #2c3140; border-radius: 8px; display: grid; place-items: center; font-size: 15px; }
+.lib-tables { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.lib-tables .chip { font-size: 11px; padding: 3px 8px; }
+.lib-hit { width: 100%; text-align: left; }
+.lib-kind { flex: none; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--ember-2); background: rgba(240, 164, 58, 0.12); border-radius: 6px; padding: 3px 6px; }
+#lib-results, #jlib-results { margin-top: 8px; max-height: 360px; overflow-y: auto; }
+.lib-entry { max-height: 60vh; overflow-y: auto; }
+.lib-text { white-space: pre-wrap; font: 13px/1.5 var(--sans, inherit); margin: 8px 0 0; color: var(--text); }
+.lib-rows { margin: 0; padding-left: 26px; display: grid; gap: 3px; font-size: 13.5px; }
+.journal #jlib-search { width: 100%; }

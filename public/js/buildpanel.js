@@ -6,6 +6,7 @@ import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap } from './shared/map.js';
 import { GENERATORS, generate } from './shared/generator.js';
 import { propIcon, PROP_ART, cellHash } from './textures.js';
 import { paintGround } from './mapart.js';
+import { parseUVTT, guessGrid } from './shared/uvtt.js';
 import { setTool } from './main.js';
 
 const svg = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
@@ -151,13 +152,19 @@ function renderMapInfo() {
       <label>Width<input type="number" id="map-w" min="${MIN_SIZE}" max="${MAX_SIZE}" value="${s.map.w}" /></label>
       <label>Height<input type="number" id="map-h" min="${MIN_SIZE}" max="${MAX_SIZE}" value="${s.map.h}" /></label>
     </div>
-    <div class="list" style="margin-top:8px">
-      <label class="btn small" style="display:block;text-align:center;color:var(--text)">${s.map.bg ? 'Change' : 'Use my own'} background image
-        <input type="file" id="bg-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>
-      ${s.map.bg ? '<button class="btn small" data-act="bg-clear">Remove background image</button>' : ''}
-      <button class="btn small danger" data-act="clear">Clear the whole map</button>
+    <div class="import-box">
+      <label class="btn primary" style="display:block;text-align:center">⬆ Import a map
+        <input type="file" id="map-file" accept=".dd2vtt,.uvtt,.df2vtt,.json,image/png,image/jpeg,image/webp,image/gif" hidden /></label>
+      <p class="muted">Any map picture, or a Universal VTT file (.dd2vtt, .uvtt) from Dungeondraft, Dungeon Alchemist and other map makers. Walls, doors and lights come in with it.</p>
     </div>
-    <p class="muted" style="font-size:12px;margin:8px 0 0">Got a map image from somewhere else? Upload it as the background and paint walls and objects on top.</p>`;
+    <div class="list" style="margin-top:8px">
+      ${s.map.bg ? `<label class="check"><input type="checkbox" id="walls-drawn" ${s.map.wallsHidden ? '' : 'checked'} /> Draw walls on top of the picture</label>
+      <p class="muted" style="font-size:12px;margin:0">Leave this off when the picture already shows its walls. They still block movement and sight, and show up red while you build.</p>
+      <label class="btn small" style="display:block;text-align:center;color:var(--text)">Change the picture only
+        <input type="file" id="bg-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>
+      <button class="btn small" data-act="bg-clear">Remove the picture</button>` : ''}
+      <button class="btn small danger" data-act="clear">Clear the whole map</button>
+    </div>`;
   const resize = () => {
     const w = Number($('#map-w').value);
     const h = Number($('#map-h').value);
@@ -166,9 +173,15 @@ function renderMapInfo() {
       send('map:replace', { sceneId: s.id, resize: true, w, h });
     }
   };
+  $('#map-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) importMap(s, file);
+  });
+  $('#walls-drawn')?.addEventListener('change', (e) => send('map:bg', { sceneId: s.id, wallsHidden: !e.target.checked }));
   $('#map-w').addEventListener('change', resize);
   $('#map-h').addEventListener('change', resize);
-  $('#bg-file').addEventListener('change', async (e) => {
+  $('#bg-file')?.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     try {
@@ -188,6 +201,74 @@ function renderMapInfo() {
       toast(err.message, 'error');
     }
   });
+}
+
+// ---------------------------------------------------------------- importing maps made elsewhere
+const IMAGE_FILE = /^image\/(png|jpeg|webp|gif)$/;
+async function importMap(s, file) {
+  try {
+    if (IMAGE_FILE.test(file.type)) return await importPicture(s, file);
+    toast('Reading the map file…');
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      throw new Error("That file couldn't be read. Emberhold takes pictures (PNG, JPG, WebP) and Universal VTT files (.dd2vtt, .uvtt).");
+    }
+    const r = parseUVTT(data);
+    let bg = null;
+    if (r.image) {
+      const bytes = Uint8Array.from(atob(r.image), (c) => c.charCodeAt(0));
+      const type = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : bytes[0] === 0x52 ? 'image/webp' : 'image/png';
+      toast('Uploading the picture…');
+      bg = await uploadImage(new Blob([bytes], { type }), store.code);
+    }
+    emit('map:before-replace', { sceneId: s.id, map: s.map });
+    send('map:replace', { sceneId: s.id, map: { ...r.map, bg } });
+    if (r.dark) send('fog:config', { sceneId: s.id, light: 'dark' });
+    const { walls, doors, lights } = r.stats;
+    toast(`Map imported: ${r.map.w}×${r.map.h} squares, ${doors} door${doors === 1 ? '' : 's'}, ${lights} light${lights === 1 ? '' : 's'}${walls ? ', walls set' : ''}.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`, 'good');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function importPicture(s, file) {
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error("That picture couldn't be opened."));
+    i.src = url;
+  });
+  URL.revokeObjectURL(url);
+  const g = guessGrid(img.naturalWidth, img.naturalHeight);
+  const f = await modal(`<h2>Fit the grid to your map</h2>
+    <p class="muted">Your picture is ${img.naturalWidth}×${img.naturalHeight} pixels. If it has a grid drawn on it, count its squares (or check where you got it). It looks like ${g.w} by ${g.h}.</p>
+    <div class="grid2" style="margin-top:10px">
+      <label>Squares across<input type="number" name="w" min="${MIN_SIZE}" max="${MAX_SIZE}" value="${g.w}" /></label>
+      <label>Squares down<input type="number" name="h" min="${MIN_SIZE}" max="${MAX_SIZE}" value="${g.h}" /></label>
+    </div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" name="hidden" checked /> The picture already shows its walls (I'll trace them with the Walls tool, invisibly)</label>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Use this map</button></div>`, {
+    onOpen(dlg) {
+      // keep the squares square as you type one side
+      const ratio = img.naturalWidth / img.naturalHeight;
+      const W = dlg.querySelector('[name=w]');
+      const H = dlg.querySelector('[name=h]');
+      W.addEventListener('input', () => (H.value = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Number(W.value) / ratio)))));
+      H.addEventListener('input', () => (W.value = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Number(H.value) * ratio)))));
+    },
+  });
+  if (!f) return;
+  toast('Uploading…');
+  const bg = await uploadImage(file, store.code);
+  const map = createMap(Number(f.get('w')), Number(f.get('h')), 0);
+  map.bg = bg;
+  if (f.get('hidden')) map.wallsHidden = true;
+  emit('map:before-replace', { sceneId: s.id, map: s.map });
+  send('map:replace', { sceneId: s.id, map });
+  toast('Map ready. Use Walls to trace where people can’t walk or see.', 'good');
 }
 
 async function onClick(e) {

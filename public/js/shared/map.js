@@ -35,6 +35,7 @@ export function createMap(w = 30, h = 20, fill = 0) {
     floor: new Array(w * h).fill(fill),
     walls: new Array(w * h).fill(0),
     props: [],
+    lights: [],
     bg: null,
   };
 }
@@ -84,6 +85,8 @@ export function resizeMap(map, w, h) {
   }
   next.props = map.props.filter((p) => p.x < next.w && p.y < next.h);
   next.bg = map.bg;
+  next.lights = (map.lights || []).filter((l) => l.x < next.w && l.y < next.h);
+  if (map.wallsHidden) next.wallsHidden = true;
   return next;
 }
 
@@ -101,7 +104,21 @@ export function validateMap(m) {
   if (!okArr(m.floor, TERRAIN.length - 1) || !okArr(m.walls, 3)) return null;
   const props = Array.isArray(m.props) ? m.props.map(validateProp).filter(Boolean).slice(0, 2000) : [];
   const bg = typeof m.bg === 'string' && m.bg.startsWith('/uploads/') ? m.bg : null;
-  return { w, h, floor: m.floor.slice(), walls: m.walls.slice(), props, bg };
+  const out = { w, h, floor: m.floor.slice(), walls: m.walls.slice(), props, bg, lights: cleanLights(m.lights, w, h) };
+  // walls painted on an imported picture: keep them working but don't draw them again
+  if (m.wallsHidden) out.wallsHidden = true;
+  return out;
+}
+
+/** Light sources that came with an imported map (no object drawn, just light). */
+export function cleanLights(list, w, h) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 100).map((l) => ({
+    x: Math.round(Number(l?.x)),
+    y: Math.round(Number(l?.y)),
+    r: Math.max(1, Math.min(20, Math.round(Number(l?.r) || 4))),
+    color: typeof l?.color === 'string' && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color.toLowerCase() : '#ffd27a',
+  })).filter((l) => l.x >= 0 && l.y >= 0 && l.x < w && l.y < h);
 }
 
 export function validateProp(p) {

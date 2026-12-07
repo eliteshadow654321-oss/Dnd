@@ -251,7 +251,7 @@ export function createBoard(canvas) {
   // ---------------------------------------------------------------- painted ground cache
   let groundCache = null;
   function mapSignature(map, hasBg) {
-    let h = map.w * 131 + map.h + (hasBg ? 7 : 0);
+    let h = map.w * 131 + map.h + (hasBg ? 7 : 0) + (map.wallsHidden ? 13 : 0);
     const f = map.floor;
     const w = map.walls;
     for (let i = 0; i < f.length; i++) h = (Math.imul(h, 31) + f[i] * 5 + w[i]) | 0;
@@ -717,6 +717,11 @@ export function createBoard(canvas) {
   }
 
   function drawOverlays(map, t) {
+    // walls that aren't drawn (an imported picture shows them): the GM sees them while building
+    if (store.isGM && map.wallsHidden && isBuildTool(store.tool)) {
+      ctx.fillStyle = 'rgba(255,80,60,0.32)';
+      for (let i = 0; i < map.walls.length; i++) if (map.walls[i] === WALL.WALL) ctx.fillRect(i % map.w, Math.floor(i / map.w), 1, 1);
+    }
     // build tool previews
     if (store.isGM && pointer.inside && isBuildTool(store.tool) && !drag?.pan) {
       const cx = Math.floor(pointer.wx);

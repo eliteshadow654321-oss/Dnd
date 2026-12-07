@@ -3,6 +3,7 @@ import { store, on } from './store.js';
 import { send } from './net.js';
 import { $, esc, timeAgo } from './util.js';
 import { showHandout } from './gmtools.js';
+import { playerLibraryHtml, bindPlayerLibrary } from './library.js';
 
 let partyTimer = null;
 let mineTimer = null;
@@ -10,6 +11,12 @@ let mineTimer = null;
 export function initJournal() {
   on('state', render);
   on('handouts', renderHandouts);
+  on('library', () => {
+    const box = $('#journal-library');
+    if (!box) return;
+    box.innerHTML = playerLibraryHtml();
+    bindPlayerLibrary(box);
+  });
   on('party-notes', () => {
     const box = $('#party-notes');
     // don't fight someone who is typing here right now
@@ -27,6 +34,7 @@ function render() {
       <h3>Handouts</h3>
       <div id="journal-handouts"></div>
     </section>
+    <div id="journal-library">${playerLibraryHtml()}</div>
     <section>
       <h3>Party notes <small id="party-by" class="muted">${store.partyNotesBy ? `Last edited by ${esc(store.partyNotesBy)}` : ''}</small></h3>
       <p class="muted">Everyone at the table can read and edit these: quests, names, clues, loot.</p>
@@ -40,6 +48,7 @@ function render() {
     </section>
   </div>`;
   renderHandouts();
+  bindPlayerLibrary($('#journal-library'));
   $('#party-notes').addEventListener('input', (e) => {
     store.partyNotes = e.target.value;
     clearTimeout(partyTimer);

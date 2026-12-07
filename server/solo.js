@@ -23,8 +23,8 @@ export function heroToken(key, owner) {
   return { id: newId('t'), name: `${h.name} the ${h.title}`, kind: 'pc', owner, hidden: false, x: 0, y: 0, ...statsFrom(h), sight: 60, sheet: heroSheet(key) };
 }
 
-export function monsterToken(name, extra = {}) {
-  const m = MONSTERS.find((x) => x.name === name);
+export function monsterToken(name, extra = {}, more = []) {
+  const m = more.find((x) => x.name === name) || MONSTERS.find((x) => x.name === name);
   if (!m) return null;
   return { id: newId('t'), name: m.name, kind: 'monster', owner: null, hidden: false, x: 0, y: 0, ...statsFrom(m), ...extra };
 }
@@ -145,13 +145,13 @@ export function placeNear(map, existing, newTokens, near) {
 }
 
 /** Turn [[name, count], ...] into monster tokens, numbered so names stay unique on the scene. */
-export function monstersFromList(list, existingTokens) {
+export function monstersFromList(list, existingTokens, more = []) {
   const out = [];
   const group = newId('g');
   for (const [name, count] of list) {
     const already = existingTokens.filter((t) => t.name === name || t.name.startsWith(`${name} `)).length;
     for (let k = 0; k < Math.min(20, count); k++) {
-      const m = monsterToken(name, { group });
+      const m = monsterToken(name, { group }, more);
       if (!m) continue;
       if (count > 1 || already) m.name = `${name} ${already + k + 1}`;
       out.push(m);

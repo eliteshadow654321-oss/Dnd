@@ -21,6 +21,7 @@ export const store = {
   partyNotes: '',
   partyNotesBy: '',
   encounters: [], // GM's saved encounters
+  library: [], // add-on packs and books: summaries only
   session: null,
   targeting: null, // { attackerId, attackIndex, range }
   tool: 'select',

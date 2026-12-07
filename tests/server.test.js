@@ -309,3 +309,47 @@ test('saved encounters: GM only, kept with the table, placed on the map', async 
   assert.equal((await after).length, 0);
   [gm, pl, p2].forEach((s) => s.close());
 });
+
+test('library: GM imports a pack, players see it only when shared, monsters and books work', async () => {
+  const { gm, pl, p2, code, sceneId } = await table();
+  const pack = {
+    name: 'Swamp Homebrew', source: 'test',
+    monsters: [{ name: 'Bog Hag', cr: 5, hp: 82, ac: 17, speed: 30, attacks: [{ name: 'Claws', bonus: 7, damage: '2d8+4', range: 1, count: 2 }] }],
+    tables: [{ name: 'Swamp Smells', rows: ['Rot', 'Peat smoke'] }],
+    docs: [{ title: 'Sinking Mud', text: 'A creature that ends its turn in sinking mud sinks 1 foot and is restrained.' }],
+  };
+  const refused = await call(gm, 'library:add', { pack, owned: false });
+  assert.match(refused.error, /own this content/);
+  const nope = await call(pl, 'library:add', { pack, owned: true });
+  assert.match(nope.error, /Only the GM/);
+  const { id } = await call(gm, 'library:add', { pack, owned: true });
+  assert.ok(id);
+
+  let view = await call(pl, 'table:join', { code, name: 'Robin', playerId: 'p-f' });
+  assert.equal(view.state.library.length, 0, 'hidden from players until shared');
+  assert.equal((await call(pl, 'library:search', { q: 'hag' })).hits.length, 0);
+  const shared = next(pl, 'library');
+  gm.emit('library:share', { id, shared: true });
+  assert.equal((await shared)[0].name, 'Swamp Homebrew');
+  assert.equal((await call(pl, 'library:search', { q: 'bog hag' })).hits[0].entry.hp, 82);
+
+  // imported monsters can be placed like the built-in ones
+  let placed = null;
+  gm.on('token:upsert', ({ token }) => token.name.startsWith('Bog Hag') && (placed = token));
+  gm.emit('encounter:place', { sceneId, monsters: [['Bog Hag', 1]], x: 5, y: 5 });
+  await wait(200);
+  assert.equal(placed?.maxHp, 82);
+  assert.equal(placed?.attacks[0].count, 2);
+
+  // the Rules Sage reads the table's books
+  const ans = next(pl, 'chat:new');
+  await call(pl, 'rules:ask', { question: 'what happens in sinking mud?' });
+  const m = await ans;
+  assert.match(m.text, /sinks 1 foot/);
+  assert.match(m.text, /Swamp Homebrew/);
+
+  const rolled = next(pl, 'chat:new');
+  pl.emit('library:roll', { id, table: 'Swamp Smells' });
+  assert.match((await rolled).text, /Swamp Smells/);
+  [gm, pl, p2].forEach((s) => s.close());
+});

@@ -97,12 +97,15 @@ export function paintGround(map, hasBg, ppc) {
 
   paintEdges(ctx, map, hasBg);
   paintDetails(ctx, map, hasBg, px);
-  paintShadows(ctx, map, hasBg);
-  paintWalls(ctx, map, hasBg, px);
+  const hidden = hasBg && map.wallsHidden; // an imported picture already shows its walls
+  if (!hidden) {
+    paintShadows(ctx, map, hasBg);
+    paintWalls(ctx, map, hasBg, px);
+  }
   for (let y = 0; y < map.h; y++)
     for (let x = 0; x < map.w; x++) {
       const w = map.walls[y * map.w + x];
-      if (w === WALL.DOOR || w === WALL.DOOR_OPEN) paintDoor(ctx, map, x, y, w === WALL.DOOR_OPEN);
+      if (w === WALL.DOOR || w === WALL.DOOR_OPEN) (hidden ? doorMarker : paintDoor)(ctx, map, x, y, w === WALL.DOOR_OPEN);
     }
   return { canvas, water, lava, open };
 }
@@ -749,6 +752,21 @@ function rockWalls(ctx, map, cells, hasBg) {
 }
 
 // ------------------------------------------------------------------ doors
+// a light marker over a door that's part of an imported picture: shows it can be opened
+function doorMarker(ctx, map, x, y, open) {
+  ctx.save();
+  ctx.lineWidth = 0.05;
+  ctx.strokeStyle = open ? 'rgba(120,220,140,0.7)' : 'rgba(240,180,80,0.8)';
+  ctx.fillStyle = open ? 'rgba(120,220,140,0.12)' : 'rgba(240,180,80,0.18)';
+  if (!open) ctx.setLineDash([]);
+  else ctx.setLineDash([0.1, 0.08]);
+  ctx.beginPath();
+  ctx.roundRect(x + 0.12, y + 0.12, 0.76, 0.76, 0.14);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function paintDoor(ctx, map, x, y, open) {
   const horizontal = isWall(map, x - 1, y) || isWall(map, x + 1, y);
   ctx.save();

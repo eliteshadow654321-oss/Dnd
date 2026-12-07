@@ -12,7 +12,7 @@ export function send(event, data) {
 
 export async function uploadImage(file, tableCode) {
   if (!file) return null;
-  if (file.size > 12 * 1024 * 1024) throw new Error('That image is over 12 MB. Try a smaller one.');
+  if (file.size > 30 * 1024 * 1024) throw new Error('That image is over 30 MB. Try a smaller one.');
   const res = await fetch(`/api/upload?table=${encodeURIComponent(tableCode)}`, {
     method: 'POST',
     headers: { 'Content-Type': file.type },

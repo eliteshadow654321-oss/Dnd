@@ -191,6 +191,7 @@ function loadState(state, first) {
   store.journal = state.journal || '';
   store.partyNotes = state.partyNotes || '';
   store.encounters = state.encounters || [];
+  store.library = state.library || [];
   store.notes = state.notes || '';
   store.session = state.session || null;
   if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
@@ -536,8 +537,13 @@ socket.on('map:replace', ({ sceneId, map, fog }) => {
   emit('fog');
   if (sizeChanged && sceneId === store.viewScene) board?.fit();
 });
-socket.on('map:bg', ({ sceneId, bg }) => {
-  if (sceneOf(sceneId)) sceneOf(sceneId).map.bg = bg;
+socket.on('map:bg', ({ sceneId, bg, wallsHidden }) => {
+  const s = sceneOf(sceneId);
+  if (s) {
+    s.map.bg = bg;
+    if (wallsHidden) s.map.wallsHidden = true;
+    else delete s.map.wallsHidden;
+  }
   emit('map');
 });
 socket.on('prop:upsert', ({ sceneId, prop }) => {
@@ -596,6 +602,10 @@ socket.on('party:notes', ({ text, by }) => {
   store.partyNotes = text;
   store.partyNotesBy = by;
   emit('party-notes');
+});
+socket.on('library', (list) => {
+  store.library = list;
+  emit('library');
 });
 socket.on('encounters', (list) => {
   store.encounters = list;

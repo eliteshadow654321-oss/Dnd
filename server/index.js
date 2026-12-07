@@ -17,10 +17,11 @@ import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './sol
 import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
 import { cleanSheet } from '../public/js/shared/sheet.js';
 import { askSage } from './sage.js';
+import { cleanPack, searchLibrary } from '../public/js/shared/packs.js';
 import { createZone, wanderTick, refreshZones, npcReply } from './zones.js';
 import { ZONE_SHAPES } from '../public/js/shared/zones.js';
 import {
-  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken, handoutVisible,
+  publicInitiative, DATA_DIR, createRoom, getRoom, save, flushAll, viewFor, createScene, newId, canSeeMessage, fogOf, cleanAmbience, loadedRooms, publicToken, handoutVisible, librarySummary, libraryFor,
 } from './rooms.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -29,13 +30,15 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 2e6 });
+const io = new Server(server, { maxHttpBufferSize: 25e6 });
 
 app.use(express.static(path.resolve('public'), { extensions: ['html'] }));
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', immutable: true }));
+// PDF reading happens in the browser, so a book never has to be uploaded whole
+app.use('/vendor/pdfjs', express.static(path.resolve('node_modules/pdfjs-dist/build'), { maxAge: '7d' }));
 
 const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
-app.post('/api/upload', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '12mb' }), (req, res) => {
+app.post('/api/upload', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '30mb' }), (req, res) => {
   const room = getRoom(String(req.query.table || ''));
   if (!room) return res.status(404).json({ error: 'Unknown table' });
   const ext = IMAGE_TYPES[req.headers['content-type']];
@@ -427,9 +430,13 @@ io.on('connection', (socket) => {
   socket.on('map:bg', (data) => {
     const s = requireGM() && scene(data?.sceneId);
     if (!s) return;
-    s.map.bg = typeof data.bg === 'string' && data.bg.startsWith('/uploads/') ? data.bg.slice(0, 120) : null;
+    if ('bg' in data) s.map.bg = typeof data.bg === 'string' && data.bg.startsWith('/uploads/') ? data.bg.slice(0, 120) : null;
+    if ('wallsHidden' in data) {
+      if (data.wallsHidden) s.map.wallsHidden = true;
+      else delete s.map.wallsHidden;
+    }
     touch();
-    emitScoped('map:bg', s.id, { sceneId: s.id, bg: s.map.bg });
+    emitScoped('map:bg', s.id, { sceneId: s.id, bg: s.map.bg, wallsHidden: !!s.map.wallsHidden });
   });
 
   socket.on('prop:add', (data) => {
@@ -719,6 +726,67 @@ io.on('connection', (socket) => {
     socket.to(room.code).emit('party:notes', { text: room.partyNotes, by: room.partyNotesBy });
   });
 
+  // ----- the table's library: add-on packs and the group's own books -----
+  // Emberhold ships only the free SRD. What a table imports stays in that table.
+  const libMonsters = () => (room.library || []).flatMap((p) => p.monsters);
+  const sendLibrary = () => {
+    io.to(gmChan()).emit('library', librarySummary(room, true));
+    io.to(playerChan()).emit('library', librarySummary(room, false));
+  };
+  const LIBRARY_BYTES = 40 * 1024 * 1024;
+  socket.on('library:add', (data, ack) => {
+    const reply = (r) => typeof ack === 'function' && ack(r);
+    if (!requireGM()) return reply({ error: 'Only the GM can add to the library.' });
+    if (!data?.owned) return reply({ error: 'Please confirm you own this content or have the right to use it.' });
+    const pack = cleanPack(data.pack);
+    if (!pack) return reply({ error: "Couldn't find anything to add in that." });
+    room.library ||= [];
+    const size = JSON.stringify(room.library).length + JSON.stringify(pack).length;
+    if (size > LIBRARY_BYTES) return reply({ error: 'This table’s library is full. Remove a pack you no longer use first.' });
+    const entry = { id: newId('lib'), ...pack, shared: !!data.shared, ts: Date.now() };
+    room.library.unshift(entry);
+    touch();
+    sendLibrary();
+    reply({ id: entry.id });
+  });
+  socket.on('library:share', (data) => {
+    if (!requireGM()) return;
+    const p = (room.library || []).find((x) => x.id === data?.id);
+    if (!p) return;
+    p.shared = !!data.shared;
+    touch();
+    sendLibrary();
+  });
+  socket.on('library:remove', (data) => {
+    if (!requireGM()) return;
+    room.library = (room.library || []).filter((x) => x.id !== data?.id);
+    touch();
+    sendLibrary();
+  });
+  socket.on('library:search', (data, ack) => {
+    if (!room || !me || typeof ack !== 'function') return;
+    const q = str(data?.q, 200);
+    const hits = searchLibrary(libraryFor(room, me.isGM), q, 30);
+    ack({ hits: hits.map(({ kind, pack, packId, name, entry }) => ({ kind, pack, packId, name, entry })) });
+  });
+  socket.on('library:get', (data, ack) => {
+    if (!room || !me || typeof ack !== 'function') return;
+    const p = libraryFor(room, me.isGM).find((x) => x.id === data?.id);
+    if (!p) return ack({ error: 'Not found' });
+    const kind = ['monsters', 'spells', 'items', 'tables', 'docs'].includes(data.kind) ? data.kind : null;
+    // one kind at a time keeps big books from flooding the connection
+    ack(kind ? { list: p[kind] } : { error: 'Not found' });
+  });
+  socket.on('library:roll', (data) => {
+    if (!room || !me) return;
+    const p = libraryFor(room, me.isGM).find((x) => x.id === data?.id);
+    const t = p?.tables.find((x) => x.name === data?.table);
+    if (!t) return;
+    const k = Math.floor(Math.random() * t.rows.length);
+    const who = room.players[me.playerId]?.name || 'Someone';
+    pushChat({ from: me.playerId, name: who, text: `🎲 ${t.name} (d${t.rows.length}: ${k + 1}): ${t.rows[k]}`, ...(data.secret && me.isGM ? { gmOnly: true } : {}) });
+  });
+
   // ----- saved encounters: build once, drop on any map later -----
   socket.on('encounter:save', (data, ack) => {
     if (!requireGM()) return;
@@ -786,7 +854,7 @@ io.on('connection', (socket) => {
   });
 
   const cleanList = (list) => (Array.isArray(list) ? list : [])
-    .map((e) => [str(e?.[0], 40), Math.round(num(e?.[1], 0, 20))])
+    .map((e) => [str(e?.[0], 50), Math.round(num(e?.[1], 0, 20))])
     .filter(([n, c]) => n && c > 0)
     .slice(0, 12);
 
@@ -796,7 +864,7 @@ io.on('connection', (socket) => {
     const existing = Object.values(s.tokens);
     const party = existing.filter((t) => t.kind === 'pc');
     if (!party.length) return ack({ error: 'Add your party to the map first (tokens marked “Player character”).' });
-    const monsters = monstersFromList(cleanList(data?.monsters), existing);
+    const monsters = monstersFromList(cleanList(data?.monsters), existing, libMonsters());
     if (!monsters.length) return ack({ error: 'Add some monsters to the encounter first.' });
     const near = { x: num(data?.x, 0, s.map.w - 1), y: num(data?.y, 0, s.map.h - 1) };
     placeNear(s.map, existing, monsters, near);
@@ -808,7 +876,7 @@ io.on('connection', (socket) => {
     if (!requireGM()) return;
     const target = scene(data?.sceneId) || scene(room.activeScene);
     const existing = Object.values(target.tokens);
-    const monsters = monstersFromList(cleanList(data?.monsters), existing);
+    const monsters = monstersFromList(cleanList(data?.monsters), existing, libMonsters());
     placeNear(target.map, existing, monsters, { x: num(data?.x, 0, target.map.w - 1), y: num(data?.y, 0, target.map.h - 1) });
     for (const m of monsters) {
       m.hidden = !!data?.hidden;
@@ -1002,7 +1070,7 @@ io.on('connection', (socket) => {
     const who = r.players[me.playerId];
     const share = !!data?.share;
     ack({ ok: true });
-    const answer = await askSage(question);
+    const answer = await askSage(question, libraryFor(r, me.isGM));
     pushChatFor(r, {
       from: 'sage', name: 'Rules Sage', text: answer.text, question, askedBy: who?.name || 'Someone', source: answer.source,
       ...(share ? {} : { to: me.playerId, toName: who?.name }),
