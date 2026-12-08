@@ -9,15 +9,18 @@ import { request } from './net.js';
 
 let board;
 
+/** Bring a right-hand tab to the front. */
+export function showTab(name) {
+  const t = $(`.tabs .tab[data-tab=${name}]`);
+  if (!t || t.offsetParent === null) return;
+  $$('.tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+  $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== name));
+}
+
 export function initSidebar(b) {
   board = b;
   // tabs
-  $$('.tabs .tab').forEach((t) =>
-    t.addEventListener('click', () => {
-      $$('.tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
-      $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== t.dataset.tab));
-    }),
-  );
+  $$('.tabs .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
   initDice();
   on('state', () => {
     renderChat();
