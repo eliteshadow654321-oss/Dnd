@@ -13,6 +13,8 @@ import { joinVoice, leaveVoice, setMuted, isMuted } from './voice.js';
 import { talkTo } from './tokencard.js';
 import { initJournal } from './journal.js';
 import { initAreaDialog } from './areadialog.js';
+import { openBuilder } from './builder.js';
+import { savedChars, saveChar, removeChar, charSummary, downloadChar } from './savedchars.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -58,9 +60,11 @@ function showLobby() {
   $$('input[name=name]').forEach((i) => (i.value = lastName));
   const hashCode = location.hash.replace('#', '').toUpperCase();
   if (hashCode) {
+    showMode('player');
     $('#join-form [name=code]').value = hashCode;
     $('#join-form [name=name]').focus();
   }
+  renderMyChars();
   const list = Object.entries(tables).sort((a, b) => b[1].seen - a[1].seen).slice(0, 6);
   $('#recent').hidden = !list.length;
   $('#recent ul').innerHTML = list
@@ -74,11 +78,63 @@ $('#recent').addEventListener('click', (e) => {
   if (!code) return;
   const name = LS.get('name', '') || tables[code]?.lastName;
   if (!name) {
+    showMode('player');
     $('#join-form [name=code]').value = code;
     $('#join-form [name=name]').focus();
     return;
   }
   join(code, name);
+});
+
+// ---- main menu: solo, player or DM, each opens its own form
+function showMode(mode) {
+  $$('#play-choices .choice').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#play-forms').hidden = !mode;
+  $$('#play-forms form').forEach((f) => (f.hidden = f.dataset.mode !== mode));
+  if (!mode) return;
+  const form = $(`#play-forms form[data-mode=${mode}]`);
+  const first = [...form.querySelectorAll('input')].find((i) => !i.value) || form.querySelector('button[type=submit]');
+  first?.focus({ preventScroll: true });
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+$('#play-choices').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mode]');
+  if (b) showMode(b.classList.contains('on') ? null : b.dataset.mode);
+});
+$('#play-forms').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-back]')) return;
+  showMode(null);
+  $('#play-choices .choice')?.focus({ preventScroll: true });
+});
+
+// ---- build a character from the menu: kept in this browser for any table
+$('#lobby-build-btn').addEventListener('click', () =>
+  openBuilder((data) => {
+    saveChar(data);
+    renderMyChars();
+  }, 'Saved in this browser. Add them from the Party tab at any table.'),
+);
+function renderMyChars() {
+  const list = savedChars();
+  $('#my-chars').hidden = !list.length;
+  $('#join-chars-note').hidden = !list.length;
+  $('#my-chars ul').innerHTML = list
+    .map((c) => `<li><span class="name">${esc(c.name || 'Unnamed')} <span class="sub">${esc(charSummary(c))}</span></span>
+      <button class="btn small" data-char-dl="${esc(c.savedId)}" title="Save this character as a file">Download</button>
+      <button class="btn small" data-char-del="${esc(c.savedId)}" title="Take off this list in this browser">Forget</button></li>`)
+    .join('');
+}
+$('#my-chars').addEventListener('click', async (e) => {
+  const dl = e.target.closest('[data-char-dl]')?.dataset.charDl;
+  const del = e.target.closest('[data-char-del]')?.dataset.charDel;
+  const c = savedChars().find((x) => x.savedId === (dl || del));
+  if (!c) return;
+  if (dl) return downloadChar(c);
+  const ok = await modal(`<h2>Forget ${esc(c.name || 'this character')}?</h2><p class="muted">They'll be taken off this browser's list. Download them first if you want to keep a copy.</p>
+    <div class="actions"><button class="btn" value="cancel">Keep</button><button class="btn danger" value="ok">Forget</button></div>`);
+  if (!ok) return;
+  removeChar(c.savedId);
+  renderMyChars();
 });
 
 // restore a table from a backup file: it comes back as a new table, with you as its GM
@@ -244,6 +300,17 @@ function enterTable() {
   $('#lobby').hidden = true;
   $('#table').hidden = false;
   requestAnimationFrame(() => board.fit());
+  if (!LS.get('seenControls', false)) {
+    // wait for any other tip to finish, then explain the camera once
+    let tries = 0;
+    const tip = () => {
+      if ($('#table').hidden) return;
+      if ($('#hint').textContent && tries++ < 6) return setTimeout(tip, 2500);
+      LS.set('seenControls', true);
+      hint('Drag with the right mouse button (or any empty spot) to move the map, and scroll to zoom. Press ? for all controls.', 9000);
+    };
+    setTimeout(tip, 800);
+  }
   renderTopbar();
   if (store.isGM && !LS.get('gm-welcomed')) {
     LS.set('gm-welcomed', true);
@@ -430,6 +497,26 @@ $('#grid-toggle').addEventListener('click', (e) => e.currentTarget.classList.tog
 $('#fit-btn').addEventListener('click', () => board.fit());
 $('#zoom-in').addEventListener('click', () => board.zoom(1.25));
 $('#zoom-out').addEventListener('click', () => board.zoom(0.8));
+$('#controls-btn').addEventListener('click', showControls);
+async function showControls() {
+  const mode = LS.get('wheel', 'auto');
+  const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  const opt = (v, label) => `<label class="radio"><input type="radio" name="wheel" value="${v}" ${mode === v ? 'checked' : ''}/> ${label}</label>`;
+  const f = await modal(`<h2>Controls</h2>
+    <table class="controls-table">
+      ${row('Move the map', 'Drag with the right mouse button, the middle button, or hold Space and drag. With the Select tool you can also drag any empty spot.')}
+      ${row('Zoom', 'Scroll the mouse wheel. It zooms toward where your mouse is. On a touchpad, pinch.')}
+      ${row('Select', 'Left-click a token. Click an empty spot to clear it.')}
+      ${row('Move a token', 'Drag it with the left mouse button, or select it and use the arrow keys.')}
+      ${row('Keys', 'Arrow keys move the map when nothing of yours is selected. + and − zoom. F fits the whole map. Esc clears your selection.')}
+      ${row('Touch', 'One finger drags, two fingers move and pinch to zoom.')}
+    </table>
+    <div class="section-title">Scroll wheel / two-finger scroll</div>
+    <div class="radios">${opt('auto', 'Automatic: a mouse wheel zooms, a touchpad moves the map')}${opt('zoom', 'Always zoom')}${opt('pan', 'Always move the map (pinch or Ctrl+scroll to zoom)')}</div>
+    <div class="actions"><span style="flex:1"></span><button class="btn primary" value="ok">Done</button></div>`);
+  if (!f) return;
+  board.setWheelMode(f.get('wheel') || 'auto');
+}
 
 window.addEventListener('keydown', (e) => {
   if ($('#table').hidden || e.target.closest('input, textarea, select, [contenteditable=true]') || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -443,6 +530,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'z' && store.isGM) setTool('zone');
   else if (k === 'g') $('#grid-toggle').click();
   else if (k === 'f') board.fit();
+  else if (e.key === '?') showControls();
   else if (k === 'b' && store.isGM) emit('build-toggle');
   else if (k === 'enter') {
     e.preventDefault();

@@ -12,7 +12,7 @@ const COLORS = ['#e8a33d', '#4fb3d9', '#9b7fe6', '#5fc77a', '#e86d6d', '#e0d15a'
 const skillName = (k) => SKILLS.find((s) => s.key === k)?.name || k;
 
 /** Open the builder. place(tokenData) puts the finished character on the map. */
-export async function openBuilder(place) {
+export async function openBuilder(place, doneText = 'Open their sheet any time from their token.') {
   const ch = {
     step: 0, rules: '2014', bgBonus: {}, name: '', ancestry: '', cls: '', background: 'custom', level: 1, kit: 0,
     method: 'array', base: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 }, rolled: null,
@@ -292,7 +292,7 @@ export async function openBuilder(place) {
   });
   if (!result || !ch.result) return;
   place({ ...ch.result, color: ch.color });
-  toast(`${ch.result.name} is ready. Open their sheet any time from their token.`, 'good');
+  toast(`${ch.result.name} is ready. ${doneText}`, 'good');
 }
 
 /** Level-up dialog from the character sheet. Returns the token patch, or null. */
