@@ -23,7 +23,7 @@ export function initials(name = '') {
 /** Show a modal built from an HTML string; resolves with the submitted FormData or null. */
 export function modal(html, { onOpen } = {}) {
   const dlg = $('#modal');
-  dlg.innerHTML = `<form method="dialog">${html}</form>`;
+  dlg.innerHTML = `<span class="frame-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span><form method="dialog">${html}</form>`;
   const form = dlg.querySelector('form');
   return new Promise((resolve) => {
     let result = null;
