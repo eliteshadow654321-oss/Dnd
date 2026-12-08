@@ -6,6 +6,7 @@ import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { MONSTERS } from './shared/bestiary.js';
 import { request } from './net.js';
+import { showRoll, rollFxOn, setRollFx } from './rollfx.js';
 
 let board;
 
@@ -72,6 +73,9 @@ function initDice() {
     if (d === '20' && adv) expr = `2d20${adv === 'adv' ? 'kh1' : 'kl1'}${modStr}`;
     send('roll', { expr, secret: $('#dice-secret').checked, label: d === '20' && adv ? (adv === 'adv' ? 'Advantage' : 'Disadvantage') : '' });
   });
+  const fx = $('#dice-fx');
+  fx.checked = rollFxOn();
+  fx.addEventListener('change', () => setRollFx(fx.checked));
   $('#adv-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-adv]');
     if (!b) return;
@@ -175,6 +179,7 @@ export function renderChatMessage(m, fresh) {
   }
   log.append(div);
   if (atBottom || fresh) log.scrollTop = log.scrollHeight;
+  if (fresh && m.roll) showRoll(m);
   if (fresh && m.roll?.crit) {
     const f = document.createElement('div');
     f.className = `crit-flash ${m.roll.crit === 'fail' ? 'fail' : ''}`;

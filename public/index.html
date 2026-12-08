@@ -8,6 +8,7 @@
   <link rel="preload" href="/fonts/cinzel.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/css/app.css" />
   <link rel="stylesheet" href="/css/theme.css" />
+  <link rel="stylesheet" href="/css/combat.css" />
 </head>
 <body>
   <!-- ======================= Lobby ======================= -->
@@ -137,6 +138,7 @@
               </div>
               <label class="mod">Mod <input id="dice-mod" type="number" value="0" min="-20" max="30" /></label>
               <label class="secret gm-only" title="Only you see the result"><input id="dice-secret" type="checkbox" /> Secret</label>
+              <label class="secret" title="Show every roll as dice tumbling across the map"><input id="dice-fx" type="checkbox" checked /> Dice on table</label>
             </div>
           </div>
           <form id="chat-form" class="chat-form">

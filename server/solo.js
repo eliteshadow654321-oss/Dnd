@@ -5,6 +5,7 @@ import { HEROES, MONSTERS, ENCOUNTERS } from '../public/js/shared/bestiary.js';
 import { reachable, sideOf, alive, lineOfSight, gap } from '../public/js/shared/combat.js';
 import { newId } from './rooms.js';
 import { heroSheet } from '../public/js/shared/sheet.js';
+import { spellByName } from '../public/js/shared/spells.js';
 
 function openCells(map) {
   const out = [];
@@ -20,7 +21,13 @@ const statsFrom = (base) => ({
 export function heroToken(key, owner) {
   const h = HEROES.find((x) => x.key === key);
   if (!h) return null;
-  return { id: newId('t'), name: `${h.name} the ${h.title}`, kind: 'pc', owner, hidden: false, x: 0, y: 0, ...statsFrom(h), sight: 60, sheet: heroSheet(key) };
+  const sheet = heroSheet(key);
+  // the ready-made heroes list their spells as text: put the ones we know on the spell list so they can be cast
+  if (sheet?.spells && !sheet.spellList.length) {
+    sheet.spellList = sheet.spells.split('\n').flatMap((l) => l.replace(/^[^:]*:/, '').split(','))
+      .map((n) => spellByName(n.trim().replace(/’/g, "'"))?.name).filter(Boolean);
+  }
+  return { id: newId('t'), name: `${h.name} the ${h.title}`, kind: 'pc', owner, hidden: false, x: 0, y: 0, ...statsFrom(h), sight: 60, sheet };
 }
 
 export function monsterToken(name, extra = {}, more = []) {
