@@ -1,9 +1,11 @@
-// Floating card for the selected token: HP, AC, conditions, quick actions.
+// Combat tab: the selected token's HP, AC, attacks, spells, conditions and quick actions.
 import { store, on, currentScene, canControl, emit } from './store.js';
 import { send } from './net.js';
 import { $, esc, initials, modal } from './util.js';
 import { conditionColor } from './board.js';
-import { tokenForm, myTurn } from './sidebar.js';
+import { tokenForm, myTurn, showTab } from './sidebar.js';
+import { spellByName } from './shared/spells.js';
+import { hitDiceLeft } from './shared/play.js';
 import { attacksOf } from './shared/combat.js';
 import { openSheet } from './charsheet.js';
 import { request } from './net.js';
@@ -23,6 +25,9 @@ export function initTokenCard() {
     if (sel && sel.owner === store.playerId) lastMine = sel.id;
     showAll = false;
     render();
+    // picking a token brings its combat controls up, unless you're in the middle of typing
+    const typing = document.activeElement?.closest?.('input, textarea, select');
+    if (sel && !typing) showTab('combat');
   });
   on('tokens', render);
   on('scene-view', render);
@@ -35,8 +40,7 @@ function render() {
   const card = $('#token-card');
   const s = currentScene();
   const t = s?.tokens[store.selected];
-  card.hidden = !t;
-  if (!t) return;
+  if (!t) return renderEmpty(card, s);
   const mine = canControl(t);
   const init = store.initiative;
   const isTurn = mine && init.active && init.entries[init.turn]?.tokenId === t.id && (t.owner === store.playerId || store.isGM);
@@ -54,7 +58,7 @@ function render() {
         <div class="tc-sub">${owner ? `Played by ${esc(owner.name)}` : t.kind === 'pc' ? 'Player character' : t.kind === 'npc' ? 'NPC' : 'Creature'}${t.hidden ? ' · hidden from players' : ''}</div>
       </div>
       ${mine ? `<div class="ac" title="Armor Class">${t.ac}<small>AC</small></div>` : ''}
-      <button class="btn small ghost" data-act="close" title="Close">✕</button>
+      <button class="btn small ghost" data-act="close" title="Deselect">✕</button>
     </div>
     ${mine ? `
     <div class="tc-stats">
@@ -73,6 +77,7 @@ function render() {
         <b>${a.kind === 'heal' ? '✚' : a.range > 1 ? '🏹' : '⚔'} ${esc(a.name)}</b>
         <small>${a.kind === 'heal' ? `heals ${esc(a.damage)}` : `+${a.bonus} to hit · ${esc(a.damage)}`} · ${a.range > 1 ? `${a.range * 5} ft` : 'melee'}${a.count > 1 ? ` · ×${a.count}` : ''}${a.uses !== undefined ? ` · ${a.uses} left` : ''}</small></button>`).join('')}
       ${isTurn ? '<button class="btn small primary" data-act="end-turn">End my turn ✓</button>' : ''}</div>` : ''}
+    ${mine ? spellsHtml(t) : ''}
     ${t.kind === 'npc' ? `<div class="npc-box">
       ${store.isGM && t.persona ? `<div class="persona"><b>${esc(t.persona.job)}</b> · ${esc(t.persona.race)}<br>Looks: ${esc(t.persona.look)}<br>Manner: ${esc(t.persona.manner)}<br><span title="Only you see this">Secret: ${esc(t.persona.want)}</span></div>` : ''}
       <button class="btn small primary" data-act="talk">💬 Talk to ${esc(t.name.split(' ')[0])}</button></div>` : ''}
@@ -85,6 +90,7 @@ function render() {
     ${!mine && t.sheet ? '<div class="tc-actions"><button class="btn small" data-act="sheet">📋 View sheet</button></div>' : ''}
     ${mine ? `<div class="tc-actions">
       ${t.kind !== 'npc' ? '<button class="btn small" data-act="sheet">📋 Sheet</button>' : ''}
+      ${t.sheet ? '<button class="btn small" data-act="rest-short" title="Spend hit dice to heal">☾ Short rest</button><button class="btn small" data-act="rest-long" title="Hit points, spell slots and abilities all come back">☀ Long rest</button>' : ''}
       <button class="btn small" data-act="init">🎲 Roll initiative</button>
       <button class="btn small" data-act="edit">Edit</button>
       ${store.isGM ? `<button class="btn small" data-act="hide">${t.hidden ? '👁 Reveal to players' : '🙈 Hide from players'}</button>` : ''}
@@ -96,9 +102,64 @@ function render() {
   });
 }
 
+// nothing selected: your tokens, and whose turn it is
+function renderEmpty(card, s) {
+  const tokens = Object.values(s?.tokens || {});
+  const mine = tokens.filter((x) => canControl(x) && (x.owner === store.playerId || (store.isGM && x.kind !== 'pc')));
+  const init = store.initiative;
+  const cur = init?.active ? s?.tokens[init.entries[init.turn]?.tokenId] : null;
+  const pick = (x) => `<button class="list-item" data-pick="${x.id}"><span class="dot" style="background:${x.color}"></span><span class="grow"><span class="title">${esc(x.name)}</span><span class="sub">HP ${x.hp}/${x.maxHp} · AC ${x.ac}</span></span></button>`;
+  card.innerHTML = `
+    ${cur ? `<div class="turn-banner">⚔ ${esc(cur.name)}’s turn${canControl(cur) ? ' — that’s yours' : ''}</div>` : ''}
+    <p class="muted">Click a token on the map to see its attacks, spells, hit points and conditions here.</p>
+    ${mine.length ? `<div class="section-title">${store.isGM ? 'Pick a token' : 'Your characters'}</div><div class="list">${mine.slice(0, 30).map(pick).join('')}</div>`
+      : `<p class="muted">You don’t have a character on the map yet. Add one from the Tokens tab.</p>`}`;
+  card.onclick = (e) => {
+    const id = e.target.closest('[data-pick]')?.dataset.pick;
+    if (!id) return;
+    store.selected = id;
+    emit('selection', id);
+  };
+}
+
+const ORD = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th'];
+// spells the character knows, with slots and a Cast button for each
+function spellsHtml(t) {
+  const sh = t.sheet;
+  const list = sh?.spellList || [];
+  if (!list.length) return '';
+  const slots = sh.slots || [];
+  const freeAt = (lv) => slots.slice(lv - 1).some((sl) => sl && sl.used < sl.max);
+  const known = list.map((n) => spellByName(n)).filter(Boolean).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+  if (!known.length) return '';
+  const pips = slots.map((sl, i) => (sl?.max ? `<span class="slot-pip" title="${ORD[i + 1]}-level slots">${ORD[i + 1]} <b>${sl.max - sl.used}</b>/${sl.max}</span>` : '')).join('');
+  return `<div class="tc-spells">
+    <div class="tc-spells-head"><b>Spells</b>${pips ? `<span class="slot-pips">${pips}</span>` : ''}</div>
+    ${known.map((sp) => {
+      const ok = sp.level <= 0 || freeAt(sp.level);
+      return `<div class="tc-spell"><details><summary><b>${esc(sp.name)}</b> <small class="muted">${sp.level ? `${ORD[sp.level]} level` : 'cantrip'}${sp.range ? ` · ${esc(sp.range)}` : ''}</small></summary><p>${esc(sp.text)}</p></details>
+        <button class="btn small" data-cast="${esc(sp.name)}" ${ok ? '' : 'disabled title="No spell slots left. A rest brings them back."'}>${sp.roll ? '🎲 ' : ''}Cast</button></div>`;
+    }).join('')}
+  </div>`;
+}
+
 async function onClick(e, s, t) {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.cast) {
+    send('char:cast', { sceneId: s.id, id: t.id, spell: b.dataset.cast });
+    return;
+  }
+  if (b.dataset.act === 'rest-long') return send('char:rest', { sceneId: s.id, id: t.id, kind: 'long' });
+  if (b.dataset.act === 'rest-short') {
+    const left = hitDiceLeft(t.sheet);
+    if (!left) return toast('No hit dice left. A long rest brings half of them back.', 'error');
+    const f = await modal(`<h2>☾ Short rest</h2><p class="muted">${esc(t.name)} has ${left} hit ${left === 1 ? 'die' : 'dice'} left. Each one heals its roll plus Constitution.</p>
+      <label>Hit dice to spend<input name="dice" type="number" min="0" max="${left}" value="${Math.min(1, left)}" /></label>
+      <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary">Rest</button></div>`);
+    if (f) send('char:rest', { sceneId: s.id, id: t.id, kind: 'short', dice: Math.max(0, Math.min(left, Number(f.get('dice')) || 0)) });
+    return;
+  }
   const patch = (p) => send('token:update', { sceneId: s.id, id: t.id, patch: p });
   if (b.dataset.cond) {
     const c = b.dataset.cond;

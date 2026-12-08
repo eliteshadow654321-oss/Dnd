@@ -286,7 +286,6 @@ body:not(.is-gm) .gm-only { display: none !important; }
   #invite-btn { padding: 6px 10px; }
 }
 
-.token-card:not([hidden]) ~ .hint { display: none; }
 .cond-toggle { font-size: 11.5px; padding: 3px 9px; border-radius: 99px; border: 1px dashed var(--line); background: none; cursor: pointer; color: var(--muted); }
 .view-banner:not([hidden]) ~ .init-strip { top: 62px; }
 
@@ -459,7 +458,6 @@ body:not(.is-gm) .gm-only { display: none !important; }
   .topbar .scene-pill { display: none; }
   .tool-sep { display: none; }
   .tool-options { left: 8px; right: 8px; top: 58px; }
-  .token-card { bottom: 8px; width: calc(100% - 16px); max-height: 55%; overflow: auto; }
   .abilities { grid-template-columns: repeat(3, 1fr); }
   .sheet-cols, .sheet-text, .sheet-id { grid-template-columns: 1fr; }
   .zoom { display: none; }
@@ -621,3 +619,24 @@ body:not(.is-gm) .gm-only { display: none !important; }
 .radios .radio { display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
 .radios label.radio { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 400; color: var(--text); text-transform: none; letter-spacing: 0; }
 .radios label.radio input { width: auto; height: auto; flex: none; margin: 3px 0 0; padding: 0; box-shadow: none; }
+
+/* ---------- combat tab ---------- */
+.tab-body[data-panel='combat'] .token-card { position: static; transform: none; width: auto; background: none; border: 0; box-shadow: none; padding: 0; }
+.token-card .tc-stats { flex-wrap: wrap; }
+.token-card .hp { flex: 1 1 160px; }
+.token-card .attacks { display: grid; grid-template-columns: 1fr 1fr; }
+.token-card .attacks > .btn { grid-column: 1 / -1; }
+.token-card .list-item { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.token-card .list-item .grow { display: grid; }
+.token-card .list-item .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.tc-spells { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.tc-spells-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.slot-pips { display: flex; flex-wrap: wrap; gap: 4px; }
+.slot-pip { font-size: 11px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; }
+.slot-pip b { color: var(--ember-2); }
+.tc-spell { display: flex; align-items: flex-start; gap: 8px; }
+.tc-spell details { flex: 1; min-width: 0; }
+.tc-spell summary { cursor: pointer; font-size: 13px; }
+.tc-spell p { margin: 4px 0 2px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.tabs { gap: 2px; }
+.tabs .tab { padding-left: 1px; padding-right: 1px; font-size: 12px; white-space: nowrap; }

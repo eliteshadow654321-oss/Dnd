@@ -105,7 +105,6 @@
 
         <section id="tool-options" class="tool-options" hidden></section>
         <section id="build-panel" class="build-panel" hidden></section>
-        <section id="token-card" class="token-card" hidden></section>
         <div class="zoom">
           <button id="zoom-out" class="icon-btn" title="Zoom out">−</button>
           <button id="zoom-in" class="icon-btn" title="Zoom in">+</button>
@@ -117,6 +116,7 @@
       <aside class="sidebar">
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="chat">Chat</button>
+          <button class="tab" data-tab="combat">Combat</button>
           <button class="tab" data-tab="party">Tokens</button>
           <button class="tab" data-tab="turns">Turns</button>
           <button class="tab" data-tab="journal">Journal</button>
@@ -143,6 +143,7 @@
             <button class="btn primary" type="submit">Send</button>
           </form>
         </div>
+        <div class="tab-body" data-panel="combat" hidden><section id="token-card" class="token-card"></section></div>
         <div class="tab-body" data-panel="party" hidden></div>
         <div class="tab-body" data-panel="turns" hidden></div>
         <div class="tab-body" data-panel="journal" hidden></div>
