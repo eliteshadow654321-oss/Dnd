@@ -17,17 +17,16 @@
         <h1>Emberhold</h1>
         <p class="tagline">Your table, ready in seconds. Build or import a battle map, invite friends with a link, and play. No downloads, no accounts.</p>
       </header>
-      <div class="lobby-cards three">
-        <form id="create-form" class="card">
-          <h2>Start a new table</h2>
-          <p class="muted">You'll be the Game Master. We'll make you a starter dungeon to play with.</p>
-          <label>Table name<input name="table" placeholder="The Sunless Citadel" maxlength="60" /></label>
-          <label>Your name<input name="name" placeholder="Dungeon Master" maxlength="30" required /></label>
-          <button class="btn primary big" type="submit">Create table</button>
-        </form>
-        <form id="solo-form" class="card">
-          <h2>Play solo</h2>
-          <p class="muted">No group tonight? Pick your heroes and explore a dungeon. The AI runs the monsters.</p>
+      <h2 class="menu-q">How do you want to play?</h2>
+      <div class="play-choices" id="play-choices">
+        <button type="button" class="choice" data-mode="solo"><span class="choice-icon" aria-hidden="true">🗡️</span><b>Solo</b><small>No group tonight? Take a party of heroes through a dungeon. The game runs the monsters.</small></button>
+        <button type="button" class="choice" data-mode="player"><span class="choice-icon" aria-hidden="true">🎲</span><b>As a player</b><small>Join a friend's table with the code or invite link from your Dungeon Master.</small></button>
+        <button type="button" class="choice" data-mode="dm"><span class="choice-icon" aria-hidden="true">📜</span><b>As the Dungeon Master</b><small>Start a new table, build the map and invite your players with a link.</small></button>
+      </div>
+      <div class="play-forms" id="play-forms" hidden>
+        <form id="solo-form" class="card" data-mode="solo" hidden>
+          <div class="form-head"><button type="button" class="link-btn" data-back>← Back</button><h2>Play solo</h2></div>
+          <p class="muted">Pick your heroes. Combat starts when a monster spots you.</p>
           <div class="hero-pick" id="hero-pick"></div>
           <div class="row" style="justify-content:space-between">
             <div class="seg" id="solo-diff"><button type="button" data-diff="normal" class="on">Normal</button><button type="button" data-diff="hard">Hard</button></div>
@@ -35,13 +34,29 @@
           <label>Your name<input name="name" placeholder="Your name" maxlength="30" required /></label>
           <button class="btn primary big" type="submit">Start adventure</button>
         </form>
-        <form id="join-form" class="card">
-          <h2>Join a table</h2>
-          <p class="muted">Got an invite link or a code from your GM? Pop it in here.</p>
+        <form id="join-form" class="card" data-mode="player" hidden>
+          <div class="form-head"><button type="button" class="link-btn" data-back>← Back</button><h2>Join a table</h2></div>
+          <p class="muted">Got an invite link or a code from your Dungeon Master? Pop it in here.</p>
           <label>Table code<input name="code" placeholder="e.g. K7QW2M" maxlength="8" autocapitalize="characters" required /></label>
           <label>Your name<input name="name" placeholder="Your name" maxlength="30" required /></label>
-          <button class="btn big" type="submit">Join table</button>
+          <button class="btn primary big" type="submit">Join table</button>
+          <p class="muted small" id="join-chars-note" hidden>Your saved characters will be ready to add from the Party tab once you're in.</p>
         </form>
+        <form id="create-form" class="card" data-mode="dm" hidden>
+          <div class="form-head"><button type="button" class="link-btn" data-back>← Back</button><h2>Start a new table</h2></div>
+          <p class="muted">You'll be the Dungeon Master. We'll make you a starter dungeon to play with.</p>
+          <label>Table name<input name="table" placeholder="The Sunless Citadel" maxlength="60" /></label>
+          <label>Your name<input name="name" placeholder="Dungeon Master" maxlength="30" required /></label>
+          <button class="btn primary big" type="submit">Create table</button>
+        </form>
+      </div>
+      <div class="build-row">
+        <div class="build-text"><h3>✨ Build a character</h3><p class="muted">Make a hero step by step. They're saved in this browser, ready to bring to any table.</p></div>
+        <button type="button" class="btn primary" id="lobby-build-btn">Build a character</button>
+      </div>
+      <div id="my-chars" class="recent" hidden>
+        <h3>Your characters</h3>
+        <ul></ul>
       </div>
       <div id="recent" class="recent" hidden>
         <h3>Your tables</h3>
@@ -94,6 +109,7 @@
         <div class="zoom">
           <button id="zoom-out" class="icon-btn" title="Zoom out">−</button>
           <button id="zoom-in" class="icon-btn" title="Zoom in">+</button>
+          <button id="controls-btn" class="icon-btn" title="Mouse and keyboard controls">?</button>
         </div>
         <div id="hint" class="hint"></div>
       </main>

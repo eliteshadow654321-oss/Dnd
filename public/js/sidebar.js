@@ -1,6 +1,7 @@
 // Right-hand sidebar: chat & dice, tokens, turn order, scenes.
 import { store, on, emit, currentScene, canControl } from './store.js';
 import { openBuilder } from './builder.js';
+import { savedChars, charToken, charSummary } from './savedchars.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { MONSTERS } from './shared/bestiary.js';
@@ -234,8 +235,11 @@ function renderParty() {
       <div class="grow"><div class="title">${esc(t.name)}${t.hidden ? ' <span class="muted">(hidden)</span>' : ''}</div>
       <div class="sub">${canControl(t) ? `HP ${t.hp}/${t.maxHp} · AC ${t.ac}` : esc(store.players[t.owner]?.name || (t.kind === 'pc' ? 'Player character' : t.kind === 'npc' ? 'NPC · double-click to talk' : 'Creature'))}</div></div></div>`;
   const section = (title, list) => (list.length ? `<div class="section-title">${title}</div><div class="list">${list.map(item).join('')}</div>` : '');
+  const saved = savedChars();
   panel.innerHTML = `
     <div class="row"><button class="btn primary" id="build-char-btn" style="flex:1">✨ Create a character</button><button class="btn" id="add-token-btn" title="${store.isGM ? 'A token with your own stats' : 'Skip the builder and type your own stats'}">＋ ${store.isGM ? 'Token' : 'Quick add'}</button></div>
+    ${saved.length ? `<div class="section-title">Your saved characters <span class="muted" style="text-transform:none;letter-spacing:0">click to add to the map</span></div>
+      <div class="saved-chars">${saved.map((c) => `<button class="btn small" data-saved="${esc(c.savedId)}" title="${esc(charSummary(c))}">${esc(c.name || 'Unnamed')}</button>`).join('')}</div>` : ''}
     ${store.isGM ? `<div class="section-title">Quick monsters <span class="muted" style="text-transform:none;letter-spacing:0">click to drop on the map</span></div>
       <div class="presets">${MONSTERS.map((m, k) => `<button class="btn small" data-monster="${k}">${m.name}</button>`).join('')}</div>` : ''}
     ${section(store.isGM ? 'Your tokens' : 'Your characters', mine)}
@@ -244,6 +248,12 @@ function renderParty() {
     ${tokens.length ? '' : '<div class="empty">No tokens yet. Add one to get started!</div>'}`;
   panel.querySelector('#add-token-btn').addEventListener('click', () => tokenForm());
   panel.querySelector('#build-char-btn').addEventListener('click', () => openBuilder((t) => placeToken(t)));
+  panel.querySelectorAll('[data-saved]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const c = savedChars().find((x) => x.savedId === b.dataset.saved);
+      if (c) placeToken(charToken(c));
+    }),
+  );
   panel.querySelectorAll('[data-monster]').forEach((b) =>
     b.addEventListener('click', () => {
       const m = MONSTERS[b.dataset.monster];

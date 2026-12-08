@@ -146,9 +146,18 @@ export function createBoard(canvas) {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
+  const wheelMode = () => {
+    try {
+      return JSON.parse(localStorage.getItem('emberhold:wheel')) || 'auto';
+    } catch {
+      return 'auto';
+    }
+  };
   const toWorld = (sx, sy) => ({ x: sx / cam.z + cam.x, y: sy / cam.z + cam.y });
 
   function fit() {
+    zoomGoal = null;
+    glide = null;
     resize();
     const s = currentScene();
     if (!s || !W) return;
@@ -158,20 +167,65 @@ export function createBoard(canvas) {
   }
 
   function centerOn(x, y) {
+    glide = null;
     cam.x = x - W / cam.z / 2;
     cam.y = y - H / cam.z / 2;
   }
 
-  function zoomAt(sx, sy, factor) {
+  const ZMIN = 10;
+  const ZMAX = 200;
+  // zoom eases toward a target, keeping the point under the cursor still
+  let zoomGoal = null; // {z, sx, sy}
+  let glide = null; // {vx, vy} camera drift after a quick pan, in world units per ms
+  function zoomAt(sx, sy, factor, instant = false) {
+    const goal = Math.max(ZMIN, Math.min(ZMAX, (zoomGoal?.z ?? cam.z) * factor));
+    glide = null;
+    if (instant) {
+      zoomGoal = null;
+      setZoom(sx, sy, goal);
+    } else zoomGoal = { z: goal, sx, sy };
+  }
+  function setZoom(sx, sy, z) {
     const before = toWorld(sx, sy);
-    cam.z = Math.max(10, Math.min(200, cam.z * factor));
+    cam.z = z;
     cam.x = before.x - sx / cam.z;
     cam.y = before.y - sy / cam.z;
+  }
+  let lastCamTick = 0;
+  function stepCamera(t) {
+    const dt = Math.min(50, lastCamTick ? t - lastCamTick : 16);
+    lastCamTick = t;
+    if (zoomGoal) {
+      const k = 1 - Math.exp(-dt / 55);
+      const z = Math.exp(Math.log(cam.z) + (Math.log(zoomGoal.z) - Math.log(cam.z)) * k);
+      if (Math.abs(z - zoomGoal.z) < 0.02) {
+        setZoom(zoomGoal.sx, zoomGoal.sy, zoomGoal.z);
+        zoomGoal = null;
+      } else setZoom(zoomGoal.sx, zoomGoal.sy, z);
+    }
+    if (glide && !drag) {
+      cam.x += glide.vx * dt;
+      cam.y += glide.vy * dt;
+      const decay = Math.exp(-dt / 140);
+      glide.vx *= decay;
+      glide.vy *= decay;
+      if (Math.hypot(glide.vx, glide.vy) * cam.z < 0.02) glide = null;
+    }
+    // never lose the map: keep at least a little of it on screen
+    const s = currentScene();
+    if (s && W && !drag) {
+      const margin = Math.min(W, H) * 0.25 / cam.z;
+      const vw = W / cam.z;
+      const vh = H / cam.z;
+      cam.x = Math.max(margin - vw, Math.min(s.map.w - margin, cam.x));
+      cam.y = Math.max(margin - vh, Math.min(s.map.h - margin, cam.y));
+    }
   }
 
   // ---------------------------------------------------------------- render
   function frame(t) {
     requestAnimationFrame(frame);
+    stepCamera(t);
     const s = currentScene();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#0b0d12';
@@ -828,9 +882,10 @@ export function createBoard(canvas) {
     const w = { x: pointer.wx, y: pointer.wy };
     const cell = { x: Math.floor(w.x), y: Math.floor(w.y) };
     if (e.button === 1 || e.button === 2 || spaceDown) {
-      drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y };
+      startPan(e, false);
       return;
     }
+    if (e.button !== 0) return;
     const s = currentScene();
     if (!s) return;
     const tool = store.tool;
@@ -893,8 +948,15 @@ export function createBoard(canvas) {
       }
       return;
     }
-    drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, clickSelect: true };
+    startPan(e, true);
   });
+
+  function startPan(e, clickSelect) {
+    if (e.button === 1) e.preventDefault(); // no autoscroll circle
+    glide = null;
+    zoomGoal = null;
+    drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, clickSelect, trail: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
+  }
 
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
@@ -913,15 +975,20 @@ export function createBoard(canvas) {
     if (!drag) {
       const tk = tokenAt(pointer.wx, pointer.wy);
       hoverToken = tk?.id || null;
-      canvas.style.cursor = store.targeting ? (tk ? 'crosshair' : 'not-allowed') : spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'grab' : 'pointer') : cursorFor(store.tool);
+      canvas.style.cursor = store.targeting ? (tk ? 'crosshair' : 'not-allowed') : spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'move' : 'pointer') : store.tool === 'select' ? 'grab' : cursorFor(store.tool);
       return;
     }
     if (drag.pan) {
       const dx = e.clientX - drag.sx;
       const dy = e.clientY - drag.sy;
-      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      // a small wobble while clicking is not a pan
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = true;
       cam.x = drag.cx - dx / cam.z;
       cam.y = drag.cy - dy / cam.z;
+      const now = performance.now();
+      drag.trail.push({ x: e.clientX, y: e.clientY, t: now });
+      while (drag.trail.length > 2 && now - drag.trail[0].t > 90) drag.trail.shift();
       canvas.style.cursor = 'grabbing';
       return;
     }
@@ -988,8 +1055,19 @@ export function createBoard(canvas) {
       send('fog:set', { sceneId: s.id, cells: [...drag.cells], value: store.fogBrush.reveal });
     }
     else if (drag.pan && drag.clickSelect && !drag.moved) select(null);
+    else if (drag.pan && drag.moved) {
+      // let a quick flick keep the map drifting for a moment
+      const a = drag.trail[0];
+      const b = drag.trail[drag.trail.length - 1];
+      const dt = performance.now() - a.t;
+      if (dt > 0 && dt < 120 && performance.now() - b.t < 50) {
+        const vx = -(b.x - a.x) / dt / cam.z;
+        const vy = -(b.y - a.y) / dt / cam.z;
+        if (Math.hypot(vx, vy) * cam.z > 0.35) glide = { vx, vy };
+      }
+    }
     drag = null;
-    canvas.style.cursor = cursorFor(store.tool);
+    canvas.style.cursor = spaceDown ? 'grab' : cursorFor(store.tool);
   };
   const liftFinger = (e) => {
     touches.delete(e.pointerId);
@@ -1049,11 +1127,34 @@ export function createBoard(canvas) {
     }
   });
 
+  let padUntil = 0; // a touchpad gesture is going on until then
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = canvas.getBoundingClientRect();
-    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-    zoomAt(e.clientX - r.left, e.clientY - r.top, factor);
+    const sx = e.clientX - r.left;
+    const sy = e.clientY - r.top;
+    const px = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? H : 1; // lines or pages to pixels
+    const dx = e.deltaX * px;
+    const dy = e.deltaY * px;
+    if (e.ctrlKey) {
+      // touchpad pinch (or ctrl + wheel)
+      zoomAt(sx, sy, Math.exp(-dy * 0.01), true);
+      return;
+    }
+    const mode = wheelMode();
+    const now = performance.now();
+    const looksLikePad = e.deltaMode === 0 && (dx !== 0 || (Math.abs(dy) < 50 && dy % 1 !== 0) || Math.abs(dy) < 16);
+    if (looksLikePad) padUntil = now + 300;
+    const pan = mode === 'pan' || (mode === 'auto' && (looksLikePad || now < padUntil));
+    if (pan || e.shiftKey) {
+      glide = null;
+      cam.x += (e.shiftKey && !dx ? dy : dx) / cam.z;
+      cam.y += (e.shiftKey && !dx ? 0 : dy) / cam.z;
+      return;
+    }
+    // a mouse wheel: one notch is one even zoom step
+    const notches = Math.max(-4, Math.min(4, dy / 100));
+    zoomAt(sx, sy, Math.pow(1.2, -notches));
   }, { passive: false });
 
   function updatePointer(e) {
@@ -1100,6 +1201,17 @@ export function createBoard(canvas) {
         return;
       }
     }
+    const panKeys = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    if (panKeys[e.key]) {
+      e.preventDefault();
+      const step = (e.shiftKey ? 0.5 : 0.18) * Math.min(W, H) / cam.z;
+      glide = null;
+      cam.x += panKeys[e.key][0] * step;
+      cam.y += panKeys[e.key][1] * step;
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=')) return zoomAt(W / 2, H / 2, 1.25);
+    if (!e.ctrlKey && !e.metaKey && (e.key === '-' || e.key === '_')) return zoomAt(W / 2, H / 2, 0.8);
     if (e.key === 'Escape') {
       if (store.targeting) {
         store.targeting = null;
@@ -1108,8 +1220,12 @@ export function createBoard(canvas) {
     }
   });
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space') spaceDown = false;
+    if (e.code === 'Space') {
+      spaceDown = false;
+      if (!drag) canvas.style.cursor = cursorFor(store.tool);
+    }
   });
+  window.addEventListener('blur', () => (spaceDown = false));
 
   function select(id) {
     if (store.selected === id) return;
@@ -1349,6 +1465,9 @@ export function createBoard(canvas) {
     },
     zoom(f) {
       zoomAt(W / 2, H / 2, f);
+    },
+    setWheelMode(m) {
+      localStorage.setItem('emberhold:wheel', JSON.stringify(m));
     },
     forgetToken(id) {
       display.delete(id);
