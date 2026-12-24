@@ -270,3 +270,8 @@ html:has(body.page) { height: auto; min-height: 100%; }
 .bx-shop .dim b, .bx-shop .dim small { color: var(--muted); }
 .bx-tools input[type=search] { flex: 1; min-width: 160px; }
 .bx-tools .seg { flex-wrap: wrap; }
+
+.bx-more { border-top: 1px solid var(--line); }
+.bx-more summary { cursor: pointer; padding: 13px 0; font: 700 17px var(--display); }
+.bx-more .cb-cards { margin-bottom: 14px; }
+.cb-spell a { font-size: 13px; }

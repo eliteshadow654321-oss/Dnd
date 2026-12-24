@@ -1,6 +1,7 @@
 // Weapons, armor and gear from the SRD, with prices in gold and weights in pounds,
 // plus the math that turns what someone has equipped into armor class and attacks.
 import { abilityMod, profForLevel } from './sheet.js';
+import { NATURAL_ARMOR } from './lineages.js';
 
 // kind: S simple, M martial. v: damage in two hands. Ranges in feet.
 export const WEAPONS = {
@@ -165,7 +166,7 @@ const SECOND = {
   rogue: { armor: ['light'], weapons: [] }, sorcerer: { armor: [], weapons: [] }, warlock: { armor: ['light'], weapons: ['S'] }, wizard: { armor: [], weapons: [] },
 };
 /** Everything a character is trained with. parts: [{key, lv}], first class first. */
-export function training(parts, feats = []) {
+export function training(parts, feats = [], species = '') {
   const armor = new Set();
   const weapons = new Set();
   parts.forEach((p, i) => {
@@ -173,6 +174,12 @@ export function training(parts, feats = []) {
     t?.armor.forEach((a) => armor.add(a));
     t?.weapons.forEach((w) => weapons.add(w));
   });
+  if (['mountain-dwarf', 'githyanki'].includes(species)) ['light', 'medium'].forEach((a) => armor.add(a));
+  if (species === 'mountain-dwarf' || species === 'hill-dwarf') ['battleaxe', 'handaxe', 'lightHammer', 'warhammer'].forEach((w) => weapons.add(w));
+  if (species === 'githyanki') ['shortsword', 'longsword', 'greatsword'].forEach((w) => weapons.add(w));
+  if (['high-elf', 'wood-elf', 'eladrin'].includes(species)) ['longsword', 'shortsword', 'shortbow', 'longbow'].forEach((w) => weapons.add(w));
+  if (species === 'drow') ['rapier', 'shortsword', 'handCrossbow'].forEach((w) => weapons.add(w));
+  if (species === 'hobgoblin') armor.add('light');
   for (const f of feats) {
     if (f.key === 'lightly-armored') armor.add('light');
     if (f.key === 'moderately-armored') ['medium', 'shield'].forEach((a) => armor.add(a));
@@ -198,7 +205,7 @@ export function gearStats(sheet, parts) {
   const on = (sheet.items || []).filter((i) => i.on && ITEMS[i.k]);
   const mods = Object.fromEntries(Object.entries(sheet.abilities).map(([k, v]) => [k, abilityMod(v)]));
   const prof = profForLevel(sheet.level);
-  const know = training(parts, sheet.feats);
+  const know = training(parts, sheet.feats, sheet.ancestryKey);
   const has = (feat) => (sheet.feats || []).some((f) => f.key === feat);
   const armorItem = on.find((i) => ITEMS[i.k].armor);
   const armor = armorItem && ITEMS[armorItem.k].armor;
@@ -212,8 +219,15 @@ export function gearStats(sheet, parts) {
     // the first class that brings its own way of dodging unarmored; monks can't use it with a shield
     const bare = parts.find((p) => p.cls?.unarmored);
     if (bare && !(bare.key === 'monk' && shield)) ac = Math.max(ac, 10 + mods.dex + mods[bare.cls.unarmored]);
+    if (has('dragon-hide')) ac = Math.max(ac, 13 + mods.dex);
     if (parts.some((p) => p.sub === 'draconic')) ac = Math.max(ac, 13 + mods.dex);
   }
+  // scales and shells count when they beat what's worn over them
+  const hide = NATURAL_ARMOR[sheet.ancestryKey];
+  if (hide) ac = Math.max(ac, hide[0] + (hide[1] ? mods[hide[1]] : 0));
+  // a tortle's shell beats most armor, and nothing fits over it
+  if (sheet.ancestryKey === 'tortle') ac = 17;
+  if (sheet.ancestryKey === 'warforged') ac += 1;
   if (shield) ac += 2 + (shield.plus || 0);
 
   const weapons = on.filter((i) => ITEMS[i.k].weapon);

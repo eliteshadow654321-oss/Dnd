@@ -6,6 +6,7 @@ import { arcana, spellByName, spellCounts, spellsFor } from './spells.js';
 import { SUBCLASSES, defaultSubclass, findSubclass } from './subclasses.js';
 import { ARMOR, ITEMS, WEAPONS, gearStats } from './gear.js';
 import { cleanFeats, featSum, findFeat } from './feats.js';
+import { MORE_BACKGROUNDS, MORE_SPECIES } from './lineages.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const skillKey = (name) => SKILLS.find((s) => s.name.toLowerCase() === name.toLowerCase())?.key;
@@ -52,6 +53,7 @@ export const ANCESTRIES = [
     { key: 'tiefling', name: 'Tiefling', speed: 30, darkvision: 60,
       traits: ['Darkvision 60 ft.', 'Fiendish Legacy: abyssal, chthonic or infernal, with a resistance and a cantrip, and more spells as you level.', 'Otherworldly Presence: the thaumaturgy cantrip.'] },
   ].map((a) => ({ ...a, key: `${a.key}-2024`, bonus: {}, rules: '2024' })),
+  ...MORE_SPECIES,
 ];
 
 // ---------------------------------------------------------------- backgrounds
@@ -73,6 +75,7 @@ export const BACKGROUNDS = [
   { key: 'criminal-2024', rules: '2024', name: 'Criminal', abilities: ['dex', 'con', 'int'], feat: 'Alert', skills: ['sleight', 'stealth'], text: 'You made a living in dark alleys, picking pockets and breaking into houses.', gear: '2 daggers, thieves’ tools, crowbar, 2 pouches, traveler’s clothes, 16 gp' },
   { key: 'sage-2024', rules: '2024', name: 'Sage', abilities: ['con', 'int', 'wis'], feat: 'Magic Initiate (Wizard)', skills: ['arcana', 'history'], text: 'You spent years in libraries and with scholars, learning the lore of the world.', gear: 'Quarterstaff, calligrapher’s supplies, history book, parchment, robe, 8 gp' },
   { key: 'soldier-2024', rules: '2024', name: 'Soldier', abilities: ['str', 'dex', 'con'], feat: 'Savage Attacker', skills: ['athletics', 'intimidation'], text: 'You trained for war from a young age and know the rhythm of battle.', gear: 'Spear, shortbow, 20 arrows, gaming set, healer’s kit, quiver, traveler’s clothes, 14 gp' },
+  ...MORE_BACKGROUNDS,
 ];
 
 export const ORIGIN_FEATS = {
@@ -263,6 +266,12 @@ export function finalScores(choice) {
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
   const out = { ...choice.base };
   for (const [k, v] of Object.entries(anc?.bonus || {})) out[k] += v;
+  // species that let you put +2 and +1 where you like
+  const [two, one] = choice.flex || [];
+  if (anc?.flex || anc?.flexTwo) {
+    if (AB.includes(two)) out[two] += 2;
+    if (anc.flex && AB.includes(one) && one !== two) out[one] += 1;
+  }
   if (anc?.choose) for (const k of (choice.bonusPicks || []).slice(0, anc.choose.count)) if (!anc.choose.not.includes(k)) out[k] += anc.choose.amount;
   return boosted(out, choice);
 }
@@ -303,7 +312,7 @@ export const START_GOLD = { artificer: 125, barbarian: 50, bard: 125, cleric: 12
 /** Bought things, with the best of it put on: one suit of armor, a shield if there's a hand free, and up to four weapons. */
 export function shopItems(cart, choice, parts) {
   const items = Object.entries(cart || {}).filter(([k, n]) => ITEMS[k] && n > 0).map(([k, n]) => ({ k, n }));
-  const base = { abilities: finalScores(choice), level: 1, feats: cleanFeats(choice.feats), style: choice.style };
+  const base = { abilities: finalScores(choice), level: 1, feats: cleanFeats(choice.feats), style: choice.style, ancestryKey: choice.ancestry };
   const ac = (i) => gearStats({ ...base, items: [{ ...i, on: true }] }, parts);
   const suits = items.filter((i) => ITEMS[i.k].armor && !ac(i).notes.some((n) => n.startsWith('Not trained'))).sort((a, b) => ac(b).ac - ac(a).ac);
   if (suits[0] && ac(suits[0]).ac > gearStats({ ...base, items: [] }, parts).ac) suits[0].on = true;

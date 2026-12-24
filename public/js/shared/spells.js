@@ -1,5 +1,6 @@
 // SRD 5.1 spells with one-line summaries in our own words. Cantrips to 3rd level here, the rest in highspells.js.
 import { HIGH_SPELLS, FAVORITES } from './highspells.js';
+import { MORE_SPELLS } from './morespells.js';
 
 // classes: B bard, C cleric, D druid, P paladin, R ranger, S sorcerer, K warlock, W wizard.
 // roll: dice to roll when cast (heal: true for healing). "+mod" adds the caster's spellcasting modifier.
@@ -168,6 +169,7 @@ export const SPELLS = [
   L('Water Breathing', 3, 'Transmutation', 'DRSW', A, '30 ft', 'Up to ten creatures breathe underwater for 24 hours. Ritual.'),
   L('Water Walk', 3, 'Transmutation', 'CDRS', A, '30 ft', 'Up to ten creatures walk on liquid for an hour. Ritual.'),
   ...HIGH_SPELLS,
+  ...MORE_SPELLS,
 ];
 
 // extra dice for each slot level above the spell's own
@@ -195,7 +197,8 @@ export const spellsFor = (classKey, maxLevel = 9) => SPELLS.filter((s) => s.clas
 /** A sensible starting set: spread over the levels you can cast, popular ones first. */
 export function suggestSpells(classKey, maxLevel, count, first = []) {
   const all = spellsFor(classKey, maxLevel).filter((s) => s.level > 0);
-  const rank = (s) => (first.includes(s.name) ? 0 : FAVORITES.includes(s.name) ? 1 : 2);
+  // free-rules spells first: they come with everything you need to run them
+  const rank = (s) => (first.includes(s.name) ? 0 : FAVORITES.includes(s.name) ? 1 : s.book ? 3 : 2);
   const at = Array.from({ length: maxLevel }, (_, i) => all.filter((s) => s.level === i + 1).sort((a, b) => rank(a) - rank(b)));
   const out = [];
   // round after round, one from each level, highest first so the big spells make the cut

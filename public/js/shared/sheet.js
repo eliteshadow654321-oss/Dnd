@@ -83,7 +83,7 @@ export function cleanSheet(s) {
   if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
   if (typeof s.subclassKey === 'string' && /^[a-z-]{1,30}$/.test(s.subclassKey)) out.subclassKey = s.subclassKey;
   if (text(s.subclass, 90).trim()) out.subclass = text(s.subclass, 90).trim();
-  if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
+  if (typeof s.ancestryKey === 'string' && /^[a-z0-9-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
   if (Number.isInteger(s.kit) && s.kit >= 0 && s.kit < 6) out.kit = s.kit;
   if (s.rules === '2024') out.rules = '2024';
   // more than one class: each with its own level and subclass, first class first

@@ -72,7 +72,7 @@ function renderOne(id) {
     <div>${c.attacks?.length ? `<section class="panel"><h2>Attacks</h2><div class="table-scroll"><table class="sum-table"><thead><tr><th>Name</th><th>To hit</th><th>Damage</th><th>Range</th></tr></thead><tbody>${c.attacks.map((a) => `<tr><th>${esc(a.name)}</th><td>${a.kind === 'heal' ? '–' : signed(a.bonus || 0)}</td><td>${esc(a.damage || '')}${a.kind === 'heal' ? ' healing' : ''}</td><td>${(a.range || 1) * 5} ft</td></tr>`).join('')}</tbody></table></div></section>` : ''}
       ${s.spellList.length ? `<section class="panel"><h2>Spells</h2>${s.spellList.map((n) => {
         const sp = spellByName(n);
-        return `<details class="spell-line"><summary><b>${esc(n)}</b><small class="muted">${sp ? (sp.level ? `Level ${sp.level}` : 'Cantrip') : ''}</small></summary>${sp ? `<p>${esc(sp.text)}</p>` : ''}</details>`;
+        return `<details class="spell-line"><summary><b>${esc(n)}</b><small class="muted">${sp ? (sp.level ? `Level ${sp.level}` : 'Cantrip') : ''}</small></summary>${sp ? `<p>${esc(sp.text)}${sp.page ? ` <a href="${esc(sp.page)}" target="_blank" rel="noopener">Full rules</a>` : ''}</p>` : ''}</details>`;
       }).join('')}</section>` : ''}
       ${who(s.bio)}${block('Features', s.features)}${s.items?.length || s.inventory ? `<section class="panel"><h2>Equipment</h2><p>${(s.items || []).map((i) => `${i.on ? '<b>' : ''}${esc(itemName(i))}${i.n > 1 ? ` ×${i.n}` : ''}${i.on ? '</b>' : ''}`).join(', ')}</p>${s.inventory ? `<p>${esc(s.inventory)}</p>` : ''}<p class="muted">${['pp', 'gp', 'ep', 'sp', 'cp'].filter((k) => s.coins[k]).map((k) => `${s.coins[k]} ${k}`).join(', ') || 'No coins'}</p></section>` : ''}${block('Notes', s.notes)}</div></div>
     <p class="muted">At a table, find them under Tokens. Their sheet there also tracks hit points, spell slots and coins.</p>`;
@@ -92,7 +92,7 @@ function renderQuick() {
   document.title = 'Quick build — Emberhold';
   const of = (list) => list.filter((x) => (x.rules || '2014') === '2014' && x.key !== 'custom');
   const c = CLASSES.find((x) => x.key === pick.cls);
-  const box = (key, title, list, text) => `<section class="panel quick"><small>${title}</small><div class="row"><select data-quick="${key}" aria-label="${title}">${list.map((x) => `<option value="${x.key}" ${x.key === pick[key] ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><button type="button" class="icon-btn" data-roll="${key}" title="Pick for me">🎲</button></div><p>${esc(text)}</p></section>`;
+  const box = (key, title, list, text) => `<section class="panel quick"><small>${title}</small><div class="row"><select data-quick="${key}" aria-label="${title}">${[...new Set(list.map((x) => !!x.book))].map((book) => { const o = list.filter((x) => !!x.book === book).map((x) => `<option value="${x.key}" ${x.key === pick[key] ? 'selected' : ''}>${esc(x.name)}</option>`).join(''); return book ? `<optgroup label="From other books">${o}</optgroup>` : o; }).join('')}</select><button type="button" class="icon-btn" data-roll="${key}" title="Pick for me">🎲</button></div><p>${esc(text)}</p></section>`;
   root.innerHTML = `<a class="crumb" href="#new">← Create a character</a><div class="page-head"><div><h1>Quick build</h1><p>Three choices and a name.</p></div></div>
     <div class="quick-grid"><div>${box('cls', 'Class', CLASSES, c.blurb)}${box('ancestry', 'Species', of(ANCESTRIES), ANCESTRIES.find((x) => x.key === pick.ancestry).traits.join(' '))}${box('background', 'Background', of(BACKGROUNDS), BACKGROUNDS.find((x) => x.key === pick.background).text)}</div>
     <aside class="bx-side" style="--c:${classColor(pick.cls)}"><div class="bx-portrait">${emblem(pick.cls)}</div><input id="quick-name" maxlength="40" placeholder="Name your hero (or leave it to us)" value="${esc(pick.name)}" aria-label="Name" />
@@ -142,7 +142,7 @@ function finished(token) {
 root.addEventListener('click', async (e) => {
   const roll = e.target.closest('[data-roll]')?.dataset.roll;
   if (roll) {
-    const list = { cls: CLASSES, ancestry: ANCESTRIES, background: BACKGROUNDS }[roll].filter((x) => (x.rules || '2014') === '2014' && x.key !== 'custom' && x.key !== pick[roll]);
+    const list = { cls: CLASSES, ancestry: ANCESTRIES, background: BACKGROUNDS }[roll].filter((x) => (x.rules || '2014') === '2014' && x.key !== 'custom' && x.key !== pick[roll] && !x.book);
     pick[roll] = list[Math.floor(Math.random() * list.length)].key;
     return renderQuick();
   }

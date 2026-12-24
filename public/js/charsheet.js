@@ -44,7 +44,7 @@ function spellbookHtml(sheet, editable) {
   const freeAt = (lv) => sheet.slots.slice(lv - 1).some((sl) => sl.used < sl.max);
   const row = (sp) => {
     const ok = sp.level <= 0 || freeAt(sp.level);
-    return `<div class="sb-row"><details data-name="${esc(sp.name)}"><summary><b>${esc(sp.name)}</b>${sp.time ? `<small>${esc(sp.time)} · ${esc(sp.range)}${sp.school ? ` · ${esc(sp.school)}` : ''}</small>` : ''}</summary><p>${esc(sp.text)}</p></details>
+    return `<div class="sb-row"><details data-name="${esc(sp.name)}"><summary><b>${esc(sp.name)}</b>${sp.time ? `<small>${esc(sp.time)} · ${esc(sp.range)}${sp.school ? ` · ${esc(sp.school)}` : ''}</small>` : ''}</summary><p>${esc(sp.text)}${sp.page ? ` <a href="${esc(sp.page)}" target="_blank" rel="noopener">Full rules</a>` : ''}</p></details>
       ${sp.level >= 0 && editable ? `<button type="button" class="btn small" data-cast="${esc(sp.name)}" ${ok ? '' : 'disabled title="No spell slots left. A rest brings them back."'}>${sp.roll ? '🎲 ' : ''}Cast</button>` : ''}
       ${editable ? `<button type="button" class="icon-btn" data-unlearn="${esc(sp.name)}" title="Take off the list">×</button>` : ''}</div>`;
   };
@@ -128,7 +128,7 @@ export async function openSheet(sceneId, token) {
             <button type="button" class="prof ${sheet.skills[sk.key] === 2 ? 'exp' : sheet.skills[sk.key] ? 'on' : ''}" data-skill="${sk.key}" ${view ? 'disabled' : ''} title="Proficient (click twice for expertise)"></button>
             <button type="button" class="sk-roll" data-roll="skill:${sk.key}"><span>${sk.name} <small>${sk.ability}</small></span><b>${signed(d.skills[sk.key])}</b></button></div>`).join('')}</section>
           <section><h3>Senses</h3><p>Passive Perception <b>${d.passivePerception}</b></p><p>Sees in the dark <b>${token.sight || 0} ft</b></p></section>
-          ${parts.length ? `<section><h3>Training</h3><p><small class="muted">Armor</small><br>${esc(trainingText(training(parts, sheet.feats)).armor)}</p><p><small class="muted">Weapons</small><br>${esc(trainingText(training(parts, sheet.feats)).weapons)}</p></section>` : ''}
+          ${parts.length ? `<section><h3>Training</h3><p><small class="muted">Armor</small><br>${esc(trainingText(training(parts, sheet.feats, sheet.ancestryKey)).armor)}</p><p><small class="muted">Weapons</small><br>${esc(trainingText(training(parts, sheet.feats, sheet.ancestryKey)).weapons)}</p></section>` : ''}
         </div>
         <div class="cs-right">
           <div class="cs-badges"><span><b>${token.ac}</b>Armor class</span><button type="button" data-act="initiative" title="Roll initiative"><b>${signed(token.initMod || 0)}</b>Initiative</button><span><b>${token.speed || 30}</b>Speed (ft)</span><span><b>${signed(d.prof)}</b>Proficiency</span><span title="${left} of ${sheet.level} hit dice left"><b>${left}/${sheet.level}</b>Hit dice</span>${d.spellDC !== null ? `<span><b>${d.spellDC}</b>Spell save</span>` : ''}</div>
@@ -160,7 +160,7 @@ export async function openSheet(sceneId, token) {
   function itemsHtml() {
     const items = sheet.items || [];
     const parts = classParts(sheet);
-    const know = training(parts, sheet.feats);
+    const know = training(parts, sheet.feats, sheet.ancestryKey);
     const lb = weightOf(items);
     const max = sheet.abilities.str * 15;
     const row = (i, n) => {
