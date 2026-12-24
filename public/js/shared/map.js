@@ -14,7 +14,11 @@ export const TERRAIN = [
   { id: 9, key: 'snow', name: 'Snow' },
   { id: 10, key: 'marble', name: 'Marble' },
   { id: 11, key: 'deepwater', name: 'Deep water' },
+  { id: 12, key: 'paper', name: 'Blank page' },
 ];
+
+/** The empty sheet every new map starts on. Tokens can stand on it; it just has nothing drawn yet. */
+export const PAPER = 12;
 
 export const WALL = { NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3 };
 
@@ -74,9 +78,25 @@ export function autoWall(map) {
   return changed;
 }
 
+/** Walls around one room, wherever it borders bare page or empty space. Returns changed indices. */
+export function wallAround(map, r) {
+  const changed = [];
+  for (let y = r.y - 1; y <= r.y + r.h; y++)
+    for (let x = r.x - 1; x <= r.x + r.w; x++) {
+      const inside = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+      if (inside || !inBounds(map, x, y)) continue;
+      const i = idx(map, x, y);
+      if (map.walls[i] !== 0 || (map.floor[i] !== 0 && map.floor[i] !== PAPER)) continue;
+      map.walls[i] = 1;
+      changed.push(i);
+    }
+  return changed;
+}
+
 /** Resize keeping existing content anchored at the top-left. */
 export function resizeMap(map, w, h) {
-  const next = createMap(w, h);
+  // a map on blank page grows more page, not black space
+  const next = createMap(w, h, map.floor.includes(PAPER) ? PAPER : 0);
   for (let y = 0; y < Math.min(h, map.h); y++) {
     for (let x = 0; x < Math.min(w, map.w); x++) {
       next.floor[y * next.w + x] = map.floor[y * map.w + x];

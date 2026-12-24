@@ -1,6 +1,25 @@
 // Spell areas on the grid, using the 5e rule that a square is affected when its centre is inside the shape.
 export const CONE_HALF = Math.atan(0.5); // a 5e cone is as wide as it is long
 
+/** Squares whose centre is inside a closed shape (used to reveal or hide fog). */
+export function cellsInPolygon(map, pts) {
+  const cells = [];
+  if (!pts || pts.length < 3) return cells;
+  for (let y = 0; y < map.h; y++)
+    for (let x = 0; x < map.w; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const a = pts[i];
+        const b = pts[j];
+        if (a.y > py !== b.y > py && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      }
+      if (inside) cells.push(y * map.w + x);
+    }
+  return cells;
+}
+
 /** Shape of a spell template and the squares it covers (a square counts when its centre is inside). */
 export function templateGeom(d, map) {
   const a = d.a;

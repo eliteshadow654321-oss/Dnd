@@ -34,6 +34,7 @@ const PALETTE = {
   cobble: ['#6b6760', '#5f5b55', '#77736b'],
   snow: ['#dfe6ec', '#d3dbe3', '#eaf0f4'],
   marble: ['#d8d3cb', '#cbc5bc', '#e4e0d9'],
+  paper: ['#e2d6ba'],
   deepwater: ['#1d4a66', '#19415b', '#215271'],
 };
 
@@ -173,6 +174,10 @@ const painters = {
     ctx.fillStyle = PALETTE.snow[0];
     ctx.fillRect(0, 0, TILE, TILE);
     speckle(ctx, r, ['#c4cfd9', '#ffffff', '#b8c6d4'], 70, 5);
+  },
+  paper(ctx) {
+    ctx.fillStyle = PALETTE.paper[0];
+    ctx.fillRect(0, 0, TILE, TILE);
   },
   marble(ctx, r) {
     ctx.fillStyle = PALETTE.marble[0];

@@ -6,9 +6,11 @@ A virtual tabletop for D&D that runs in your browser. Build or import a battle m
 
 - **Easy map builder.** Paint the ground, drag out rooms (walls go up by themselves), draw walls, drop in doors, fill areas, and place objects like trees, torches, chests and pillars. Ctrl+Z undoes. Or upload your own map image and build on top of it.
 - **Hand-drawn look, no asset packs.** Every floor, wall and object is drawn by the app, with soft wall shadows, flickering torch and campfire light, and shimmering water and lava.
+- **Starts on a blank page.** New tables and new scenes open on an empty sheet. Draw your own rooms on it (they get their walls), or import a picture to trace over.
 - **Real-time table.** Everyone sees moves, map edits, and rolls instantly. Players can open and close doors (double-click).
 - **Tokens.** Add characters and creatures with a picture, HP, AC and size. Quick monsters (Goblin, Orc, Ogre, Troll…) drop in with one click. Damage/heal buttons, conditions, bloodied markers, and hide-from-players for ambushes.
-- **Dice.** One-click dice tray with advantage/disadvantage and modifiers, or type `/r 2d6+3 for Longsword`. Rolls happen on the server so nobody can fudge them. Secret GM rolls (`/gr`). Natural 20s get a little celebration.
+- **Dice.** One-click dice tray with advantage/disadvantage and modifiers, or type `/r 2d6+3 for Longsword`. Rolls happen on the server so nobody can fudge them. Secret GM rolls (`/gr`). Natural 20s get a little celebration. 3D dice tumble across the map for everyone and land on the server's numbers; each person can switch them off next to the dice.
+- **Move a whole group.** Shift+click tokens, Shift+drag a box, or use the Group tool (good on tablets), then drag one to move them all. The GM can also hide, copy and paste a group, even onto another scene.
 - **Turn order.** Roll initiative for everyone in one click; the order sorts itself and the current turn glows on the map.
 - **Scenes.** Prep the next map while players are still exploring this one, then move everyone over.
 - **Solo play.** No group tonight? Pick one to four heroes (Fighter, Rogue, Wizard, Cleric) and explore a generated dungeon. Monster groups wait in the rooms ahead; when one spots you, initiative is rolled and the AI fights back.
@@ -17,12 +19,12 @@ A virtual tabletop for D&D that runs in your browser. Build or import a battle m
 - **GM toolbox** (the GM tab):
   - *Generators:* NPCs with a look, a manner and a secret; names for people, taverns, shops and places; treasure by challenge level; rumors and plot hooks. Share any result in chat, save it to your notes, or drop an NPC on the map.
   - *Encounter builder:* add monsters or roll a random Easy/Medium/Hard/Deadly fight for your party's level, see its XP and difficulty by the rules, test it in the simulator against the heroes on the map, then place it (optionally hidden for an ambush).
-  - *Monster lookup:* searchable stat blocks with one-click "Add to map".
+  - *Monster lookup:* searchable stat blocks with one-click "Add to map", filtered by type, size, challenge and source. Monsters from your Library show up here too.
   - *Notes:* a private notebook that saves as you type.
   - *Handouts:* write letters, clues and pictures ahead of time and reveal them when the moment comes; they pop up on every player's screen and stay in their Handouts list.
   - *Table:* session timer, short and long rests for the party, and a conditions cheat sheet.
 - **Measuring and pings.** Ruler shows distance in feet. Ping a spot for everyone (GM can shift-click to pull everyone's view there).
-- **Fog of war and lighting.** Free, built in, and on by default in solo play. "Heroes' sight" reveals what the party's tokens can see: walls and closed doors throw real shadows, and places you've been stay dimly remembered. In dark scenes heroes see only torch- and fire-lit areas plus as far as their darkvision (set per token). Or reveal the map by hand with the fog brush. The GM sees through the fog, with a "See as players" preview.
+- **Fog of war and lighting.** Free, built in, and on by default in solo play. "Heroes' sight" reveals what the party's tokens can see: walls and closed doors throw real shadows, and places you've been stay dimly remembered. In dark scenes heroes see only torch- and fire-lit areas plus as far as their darkvision (set per token). Or reveal the map by hand: paint with the brush, drag a box, or click out any shape. The GM sees through the fog, with a "See as players" preview.
 - **Drawing and spell areas.** Freehand drawing for everyone (works with touch and pens). Spell areas (circle, cone, line, cube) snap to the grid, light up the squares they cover by the 5e rules, and show how many creatures are caught.
 - **Character sheets.** Abilities, saves, skills with proficiency and expertise, spell slots you tick off, features, spells and inventory. Click anything to roll it (with advantage or disadvantage). The math is done for you. Solo heroes come with sheets filled in.
 - **Voice chat.** Click "Join voice" to talk to your table, no Discord needed. Mute button, and a green ring shows who's speaking.
@@ -71,15 +73,18 @@ Voice connects players' browsers directly, using a public STUN server to find ea
 
 | Key | What it does |
 | --- | --- |
-| V / R / P | Move, Measure, Ping |
+| V / M / R / P | Move, Group, Measure, Ping |
 | D / T | Draw, Spell areas |
 | H / Z | Fog brush, Zones (GM) |
 | B | Open the map builder (GM) |
 | G / F | Toggle grid, fit map to screen |
 | Space + drag, right-drag | Pan the map |
 | Mouse wheel | Zoom |
-| Arrow keys | Nudge the selected token |
-| Delete | Remove the selected token |
+| Shift+click, Shift+drag | Pick several tokens |
+| Ctrl+C / Ctrl+V | Copy and paste tokens (GM) |
+| Shift+H | Hide or show what's picked (GM) |
+| Arrow keys | Nudge what's picked |
+| Delete | Remove what's picked |
 | Ctrl+Z | Undo a map edit (GM) |
 | Enter | Jump to chat |
 

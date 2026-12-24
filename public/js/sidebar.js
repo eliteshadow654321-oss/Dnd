@@ -6,6 +6,7 @@ import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { MONSTERS } from './shared/bestiary.js';
 import { request } from './net.js';
+import { diceOn, setDiceOn } from './dice3d.js';
 
 let board;
 
@@ -72,6 +73,8 @@ function initDice() {
     if (d === '20' && adv) expr = `2d20${adv === 'adv' ? 'kh1' : 'kl1'}${modStr}`;
     send('roll', { expr, secret: $('#dice-secret').checked, label: d === '20' && adv ? (adv === 'adv' ? 'Advantage' : 'Disadvantage') : '' });
   });
+  $('#dice-3d').checked = diceOn();
+  $('#dice-3d').addEventListener('change', (e) => setDiceOn(e.target.checked));
   $('#adv-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-adv]');
     if (!b) return;
@@ -275,7 +278,7 @@ function renderParty() {
 }
 
 function renderPartySelection() {
-  $$('[data-panel=party] [data-token]').forEach((el) => el.classList.toggle('sel', el.dataset.token === store.selected));
+  $$('[data-panel=party] [data-token]').forEach((el) => el.classList.toggle('sel', el.dataset.token === store.selected || store.group.has(el.dataset.token)));
 }
 
 let recentPlacements = [];
@@ -559,7 +562,7 @@ function renderScenes() {
     }).join('')}</div>
     <div class="section-title">New scene</div>
     <div class="gen-grid">
-      <button class="gen" data-new=""><span class="ico">⬜</span><b>Blank</b><small>Grassy field to build on, or import a map into it</small></button>
+      <button class="gen" data-new=""><span class="ico">⬜</span><b>Blank</b><small>An empty page to build on, or import a map into it</small></button>
     </div>`;
   panel.onclick = async (e) => {
     const b = e.target.closest('button');

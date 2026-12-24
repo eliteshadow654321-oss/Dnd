@@ -14,6 +14,7 @@ import { talkTo } from './tokencard.js';
 import { initJournal } from './journal.js';
 import { initAreaDialog } from './areadialog.js';
 import { openBuilder } from './builder.js';
+import { throwDice } from './dice3d.js';
 import { savedChars, saveChar, removeChar, charSummary, downloadChar } from './savedchars.js';
 
 // ---------------------------------------------------------------- identity
@@ -225,6 +226,7 @@ $('#join-form').addEventListener('submit', (e) => {
 });
 
 let joined = null;
+const waiting = []; // chat messages held back until their dice land
 async function join(code, name) {
   $('#lobby-error').textContent = '';
   const res = await request('table:join', { code, name, playerId, gmKey: tables[code]?.gmKey });
@@ -279,6 +281,7 @@ function loadState(state, first) {
   store.notes = state.notes || '';
   store.session = state.session || null;
   if (store.selected && !currentScene()?.tokens[store.selected]) store.selected = null;
+  waiting.length = 0; // the whole chat is about to be drawn again
   emit('state', { first, sceneChanged: prevView !== store.viewScene });
 }
 
@@ -293,7 +296,7 @@ function ensureUi() {
   initBuildPanel(board);
   initTokenCard(board);
   initGmTools(board);
-  initToolOptions();
+  initToolOptions(board);
 }
 
 function enterTable() {
@@ -478,11 +481,12 @@ on('talk', (id) => {
 // ---------------------------------------------------------------- tools
 const TOOL_HINTS = {
   select: 'Drag your tokens to move them. Drag empty space to look around. Double-click a door to open it.',
+  group: 'Drag a box around tokens, or tap them one by one. Then drag any of them to move them all.',
   ruler: 'Drag to measure distance (5 ft per square).',
   ping: 'Click to ping a spot for everyone.',
   draw: 'Drag to draw on the map. Everyone sees it. Click a drawing to erase it.',
   template: 'Drag from the caster to place a spell area. Squares and creatures inside light up.',
-  fog: 'Paint to reveal or hide parts of the map from players.',
+  fog: 'Reveal or hide parts of the map: paint with the brush, drag a box, or click out a shape.',
   zone: 'Drag to mark a zone. NPCs appear, wander inside it, and talk when spoken to (double-click one).',
 };
 export function setTool(tool) {
@@ -508,6 +512,8 @@ async function showControls() {
       ${row('Zoom', 'Scroll the mouse wheel. It zooms toward where your mouse is. On a touchpad, pinch.')}
       ${row('Select', 'Left-click a token. Click an empty spot to clear it.')}
       ${row('Move a token', 'Drag it with the left mouse button, or select it and use the arrow keys.')}
+      ${row('Several tokens', 'Shift+click tokens, Shift+drag a box around them, or use the Group tool (M). Drag one to move them all; Shift+drag moves just that one.')}
+      ${store.isGM ? row('Copy and hide', 'Ctrl+C copies what you picked and Ctrl+V pastes it where your mouse is, on any scene. Shift+H hides or shows it. Delete removes it.') : ''}
       ${row('Keys', 'Arrow keys move the map when nothing of yours is selected. + and − zoom. F fits the whole map. Esc clears your selection.')}
       ${row('Touch', 'One finger drags, two fingers move and pinch to zoom.')}
     </table>
@@ -522,11 +528,12 @@ window.addEventListener('keydown', (e) => {
   if ($('#table').hidden || e.target.closest('input, textarea, select, [contenteditable=true]') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === 'v') setTool('select');
+  else if (k === 'm') setTool('group');
   else if (k === 'r') setTool('ruler');
   else if (k === 'p') setTool('ping');
   else if (k === 'd') setTool('draw');
   else if (k === 't') setTool('template');
-  else if (k === 'h' && store.isGM) setTool('fog');
+  else if (k === 'h' && !e.shiftKey && store.isGM) setTool('fog');
   else if (k === 'z' && store.isGM) setTool('zone');
   else if (k === 'g') $('#grid-toggle').click();
   else if (k === 'f') board.fit();
@@ -704,7 +711,30 @@ on('token-added-locally', () => (pendingSelect = true));
 socket.on('chat:new', (msg) => {
   store.chat.push(msg);
   if (store.chat.length > 300) store.chat.shift();
-  renderChatMessage(msg, true);
+  // let the dice land before the chat gives the result away
+  const rolling = msg.roll ? throwSafely(msg) : 0;
+  if (!rolling && !waiting.length) return renderChatMessage(msg, true);
+  const due = Math.max(performance.now() + rolling, waiting[waiting.length - 1]?.due || 0);
+  waiting.push({ msg, due });
+  setTimeout(showLanded, due - performance.now() + 5);
+});
+function throwSafely(msg) {
+  try {
+    return throwDice(msg);
+  } catch (err) {
+    console.error('dice', err); // never lose a roll over an animation
+    return 0;
+  }
+}
+function showLanded() {
+  while (waiting.length && waiting[0].due <= performance.now() + 1) renderChatMessage(waiting.shift().msg, true);
+}
+
+on('remove-group', async (ids) => {
+  const sceneId = store.viewScene;
+  const f = await modal(`<h2>Remove ${ids.length} tokens?</h2><p class="muted">They'll all be taken off the map. This can't be undone.</p>
+    <div class="actions"><button class="btn" value="cancel">Keep them</button><button class="btn danger">Remove them</button></div>`);
+  if (f) for (const id of ids) send('token:remove', { sceneId, id });
 });
 socket.on('ping', (p) => {
   if (p.sceneId !== store.viewScene) return;

@@ -15,7 +15,7 @@ export const countsText = (c) => COUNT_LABEL.filter(([k]) => c[k]).map(([k, one]
 
 /** Every monster the table can use: the built-in SRD ones plus imported ones. */
 export function libraryMonsters() {
-  return (store.library || []).flatMap((p) => p.monsters.map(([name, cr]) => ({ name, cr, pack: p.name })));
+  return (store.library || []).flatMap((p) => p.monsters.map(([name, cr, size, type]) => ({ name, cr, size, type, pack: p.name, packId: p.id })));
 }
 
 // ---------------------------------------------------------------- GM section
