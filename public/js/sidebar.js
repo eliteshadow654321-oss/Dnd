@@ -1,6 +1,6 @@
 // Right-hand sidebar: chat & dice, tokens, turn order, scenes.
 import { store, on, emit, currentScene, canControl } from './store.js';
-import { savedChars, charToken, charSummary } from './savedchars.js';
+import { savedChars, charToken, charSummary, portraitFile } from './savedchars.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
 import { MONSTERS } from './shared/bestiary.js';
@@ -292,7 +292,7 @@ function renderParty() {
   panel.querySelectorAll('[data-saved]').forEach((b) =>
     b.addEventListener('click', () => {
       const c = savedChars().find((x) => x.savedId === b.dataset.saved);
-      if (c) placeToken(charToken(c));
+      if (c) bringIn(c);
     }),
   );
   panel.querySelectorAll('[data-token]').forEach((el) =>
@@ -317,9 +317,21 @@ window.addEventListener('storage', (e) => {
   const b = JSON.parse(e.newValue);
   const c = b.code === store.code && b.seat === seat && savedChars().find((x) => x.savedId === b.savedId);
   if (!c) return;
-  placeToken(charToken(c));
-  toast(`${c.name} has joined the map.`, 'good');
+  bringIn(c);
 });
+
+// put a saved character on the map, picture and all
+async function bringIn(c) {
+  let img = null;
+  try {
+    const file = await portraitFile(c);
+    if (file) img = await uploadImage(file, store.code);
+  } catch {
+    toast('Their picture didn’t upload, so they’re here without it.', 'error');
+  }
+  placeToken({ ...charToken(c), img });
+  toast(`${c.name} has joined the map.`, 'good');
+}
 
 let recentPlacements = [];
 export function placeToken(data) {

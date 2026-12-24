@@ -2,7 +2,7 @@
 // Descriptions are short summaries in our own words. Everything is plain data plus a few
 // functions that turn builder choices into a finished token and sheet, and level it up.
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, abilityMod, profForLevel } from './sheet.js';
-import { spellByName, spellCounts } from './spells.js';
+import { arcana, spellByName, spellCounts } from './spells.js';
 import { SUBCLASSES, defaultSubclass, findSubclass } from './subclasses.js';
 
 const AB = ABILITIES.map((a) => a.key);
@@ -212,7 +212,10 @@ export function slotsFor(cls, level, rules = '2014') {
   if (cls.caster === 'full') FULL[L].forEach((n, i) => (out[i].max = n));
   if (cls.caster === 'artificer') (L === 0 ? [2] : HALF[L]).forEach((n, i) => (out[i].max = n)); // rounds up, so slots from level 1
   if (cls.caster === 'half') (L === 0 && rules === '2024' ? [2] : HALF[L]).forEach((n, i) => (out[i].max = n)); // 2024: paladins and rangers cast from level 1
-  if (cls.caster === 'pact') out[PACT[L][1] - 1].max = PACT[L][0];
+  if (cls.caster === 'pact') {
+    out[PACT[L][1] - 1].max = PACT[L][0];
+    for (let i = 0; i < arcana(L + 1); i++) out[5 + i].max = 1; // Mystic Arcanum: once a day each
+  }
   return out;
 }
 
@@ -231,21 +234,25 @@ export function rollScores(rand = Math.random) {
 }
 
 /** Final scores after ancestry bonuses. choice.bonusPicks: abilities for "+1 to two of your choice". */
+// Ability Score Improvements from starting above level 1, two points each. Nothing goes past 20.
+export const boostPoints = (cls, level) => 2 * asiLevels(cls).filter((l) => l <= level).length;
+function boosted(out, choice) {
+  for (const k of AB) out[k] = Math.min(20, out[k] + (choice.boosts?.[k] || 0));
+  return out;
+}
 export function finalScores(choice) {
   if (choice.final) return { ...choice.base };
   if (choice.rules === '2024') {
     const out = { ...choice.base };
     const bg = BACKGROUNDS.find((b) => b.key === choice.background);
     if (bgBonusOk(bg, choice.bgBonus)) for (const [k, v] of Object.entries(choice.bgBonus)) out[k] += v;
-    for (const k of AB) out[k] = Math.min(20, out[k]);
-    return out;
+    return boosted(out, choice);
   }
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
   const out = { ...choice.base };
   for (const [k, v] of Object.entries(anc?.bonus || {})) out[k] += v;
   if (anc?.choose) for (const k of (choice.bonusPicks || []).slice(0, anc.choose.count)) if (!anc.choose.not.includes(k)) out[k] += anc.choose.amount;
-  for (const k of AB) out[k] = Math.min(20, out[k]);
-  return out;
+  return boosted(out, choice);
 }
 
 /** Which skills a choice still allows, and how many to pick from the class. */
@@ -345,7 +352,7 @@ export function buildCharacter(choice) {
   if (cls.spellAbility) {
     const cantrips = Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || [];
     const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' && rules !== '2024' ? [] : cls.spells || [];
-    sheet.spellList = [...cantrips, ...spells];
+    sheet.spellList = [...cantrips, ...[...spells].sort((a, b) => (spellByName(a)?.level || 0) - (spellByName(b)?.level || 0))];
   }
   // 2024 origin feats
   if (rules === '2024') {
@@ -357,6 +364,7 @@ export function buildCharacter(choice) {
   }
   sheet.inventory = `${kit.gear}. ${bg.gear}.`;
   sheet.notes = choice.notes || '';
+  sheet.bio = choice.bio;
 
   return {
     name: (choice.name || '').trim().slice(0, 40) || `${anc.name} ${cls.name}`,

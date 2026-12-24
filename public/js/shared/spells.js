@@ -1,4 +1,6 @@
-// SRD 5.1 spells, cantrips to 3rd level, with one-line summaries in our own words.
+// SRD 5.1 spells with one-line summaries in our own words. Cantrips to 3rd level here, the rest in highspells.js.
+import { HIGH_SPELLS, FAVORITES } from './highspells.js';
+
 // classes: B bard, C cleric, D druid, P paladin, R ranger, S sorcerer, K warlock, W wizard.
 // roll: dice to roll when cast (heal: true for healing). "+mod" adds the caster's spellcasting modifier.
 const L = (name, level, school, classes, time, range, text, roll) => ({ name, level, school, classes, time, range, text, ...(roll ? { roll } : {}) });
@@ -165,6 +167,7 @@ export const SPELLS = [
   L('Vampiric Touch', 3, 'Necromancy', 'KW', A, 'Self', 'Melee spell attack, 3d6 necrotic, and you heal half the damage (concentration).', { dice: '3d6', attack: true }),
   L('Water Breathing', 3, 'Transmutation', 'DRSW', A, '30 ft', 'Up to ten creatures breathe underwater for 24 hours. Ritual.'),
   L('Water Walk', 3, 'Transmutation', 'CDRS', A, '30 ft', 'Up to ten creatures walk on liquid for an hour. Ritual.'),
+  ...HIGH_SPELLS,
 ];
 
 // extra dice for each slot level above the spell's own
@@ -188,6 +191,19 @@ for (const n of ['Acid Splash', 'Dancing Lights', 'Fire Bolt', 'Guidance', 'Ligh
 const LETTER = { artificer: 'A', bard: 'B', cleric: 'C', druid: 'D', paladin: 'P', ranger: 'R', sorcerer: 'S', warlock: 'K', wizard: 'W' };
 export const spellByName = (n) => SPELLS.find((s) => s.name.toLowerCase() === String(n).toLowerCase());
 export const spellsFor = (classKey, maxLevel = 9) => SPELLS.filter((s) => s.classes.includes(LETTER[classKey] || '?') && s.level <= maxLevel);
+
+/** A sensible starting set: spread over the levels you can cast, popular ones first. */
+export function suggestSpells(classKey, maxLevel, count, first = []) {
+  const all = spellsFor(classKey, maxLevel).filter((s) => s.level > 0);
+  const rank = (s) => (first.includes(s.name) ? 0 : FAVORITES.includes(s.name) ? 1 : 2);
+  const at = Array.from({ length: maxLevel }, (_, i) => all.filter((s) => s.level === i + 1).sort((a, b) => rank(a) - rank(b)));
+  const out = [];
+  // round after round, one from each level, highest first so the big spells make the cut
+  while (out.length < count && at.some((l) => l.length)) for (let i = maxLevel - 1; i >= 0 && out.length < count; i--) if (at[i].length) out.push(at[i].shift().name);
+  return out;
+}
+/** Warlocks learn one spell each of 6th to 9th level (Mystic Arcanum), cast once a day. */
+export const arcana = (level) => [11, 13, 15, 17].filter((l) => level >= l).length;
 
 const byLevel = (table, level) => table[Math.max(1, Math.min(20, level)) - 1];
 const CANTRIPS = {

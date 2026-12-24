@@ -1,14 +1,14 @@
 // Character builder: a step-by-step way to make a character from the free SRD rules.
 import { esc, modal, toast } from './util.js';
-import { ABILITIES, SKILLS, abilityMod, derive, signed } from './shared/sheet.js';
+import { ABILITIES, BIO, SKILLS, abilityMod, derive, signed } from './shared/sheet.js';
 import {
   ANCESTRIES, CLASSES, BACKGROUNDS, STANDARD_ARRAY, POINT_COST, POINT_BUDGET, pointsSpent, rollScores, finalScores,
-  classSkillOptions, buildCharacter, asiLevels, subclassLevel, levelUp, slotsFor, bgBonusOk, ORIGIN_FEATS, RULES,
+  classSkillOptions, buildCharacter, asiLevels, subclassLevel, levelUp, slotsFor, bgBonusOk, boostPoints, ORIGIN_FEATS, RULES,
 } from './shared/builder.js';
 import { SUBCLASSES, SOURCES, defaultSubclass, findSubclass } from './shared/subclasses.js';
 import { emblem, classColor } from './emblems.js';
 import { names } from './shared/tables.js';
-import { spellsFor, spellCounts, spellByName } from './shared/spells.js';
+import { arcana, spellsFor, spellCounts, spellByName, suggestSpells } from './shared/spells.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const COLORS = ['#e8a33d', '#4fb3d9', '#9b7fe6', '#5fc77a', '#e86d6d', '#e0d15a', '#e07ac2', '#7ad1c4'];
@@ -39,6 +39,27 @@ const SKILL_HELP = {
   acrobatics: 'balance, tumble', animal: 'calm animals', arcana: 'know magic', athletics: 'climb, jump, wrestle', deception: 'lie well', history: 'know the past', insight: 'spot a lie', intimidation: 'scare people',
   investigation: 'find clues', medicine: 'treat wounds', nature: 'know plants and beasts', perception: 'notice things', performance: 'sing, act, play', persuasion: 'win people over', religion: 'know gods and rites', sleight: 'pick pockets', stealth: 'sneak', survival: 'track, hunt, camp',
 };
+// a few ready answers for people who don't know what to write
+const IDEAS = {
+  personality: ['I crack jokes at the worst possible time.', 'I plan everything twice and still worry.', 'I trust people too quickly, and I’d rather stay that way.', 'I collect odd little things and have a story for each.', 'I say very little, so people listen when I do.', 'I can’t walk past someone who needs help.', 'I’m always hungry and always polite about it.', 'I ask questions nobody else will ask.'],
+  ideal: ['Freedom. Nobody should be owned or caged.', 'Kindness. The world has enough cruelty in it.', 'Knowledge. Every locked door hides an answer.', 'Glory. They’ll sing about me one day.', 'Fairness. The rules should be the same for everyone.', 'Adventure. I’d rather burn out than rust.'],
+  bond: ['My little sister believes I’m already a hero. I can’t let her down.', 'Someone saved my life and I never learned their name.', 'I carry a letter I promised to deliver.', 'My home burned, and I’m going to find out why.', 'I owe everything to the person who taught me.', 'This party is the first family I’ve had.'],
+  flaw: ['I can’t resist a bet.', 'I never admit when I’m lost.', 'I’m scared of deep water and hide it badly.', 'I hold a grudge for years.', 'If something is shiny, I touch it.', 'I tell small lies even when the truth is easier.'],
+  look: ['A scar through one eyebrow and a crooked grin.', 'Always a little too neat for the road.', 'Tall, windblown, with ink on every finger.', 'Bright eyes, a patched cloak and muddy boots.', 'Silver rings, a long braid and a slow, careful walk.'],
+};
+const ALIGNMENTS = ['Lawful Good', 'Neutral Good', 'Chaotic Good', 'Lawful Neutral', 'Neutral', 'Chaotic Neutral', 'Lawful Evil', 'Neutral Evil', 'Chaotic Evil'];
+
+/** A picture shrunk to a small square, so it fits in the browser's storage. */
+export async function shrinkPortrait(file) {
+  const img = await createImageBitmap(file).catch(() => null);
+  if (!img) throw new Error('That file isn’t a picture this browser can open.');
+  const side = Math.min(img.width, img.height);
+  const c = document.createElement('canvas');
+  c.width = c.height = 320;
+  c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 4, side, side, 0, 0, 320, 320); // faces sit near the top
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
 const skillHelp = (k) => SKILL_HELP[k] || SKILL_HELP[Object.keys(SKILL_HELP).find((x) => k.toLowerCase().startsWith(x))] || '';
 
 /** A finished level-one hero from as little as nothing: random picks fill in whatever is missing. */
@@ -66,19 +87,21 @@ export function quickHero({ cls, ancestry, background, name, rules = '2014' } = 
 }
 
 /** Run the step-by-step builder inside a page element. onDone(tokenData) gets the finished character. */
-export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
+export function mountBuilder(root, { preset = {}, state = null, onDone, onCancel }) {
   const start = CLASSES.find((c) => c.key === preset.cls);
   const planned = start && findSubclass(start.key, preset.subclass);
   const ch = {
     step: 0, seen: 0, rules: '2014', bgBonus: {}, name: '', ancestry: '', cls: start?.key || '', subclass: planned?.key || '', background: 'custom', level: planned ? subclassLevel(start) : 1, kit: 0,
     method: 'array', base: { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 }, rolled: null,
+    boosts: {}, bio: {}, portrait: '',
     bonusPicks: [], skills: [], extraSkills: [], expertise: [], color: COLORS[Math.floor(Math.random() * COLORS.length)],
   };
+  if (state) Object.assign(ch, structuredClone(state), { step: 0, seen: 99 });
   const cls = () => CLASSES.find((c) => c.key === ch.cls);
   const anc = () => ANCESTRIES.find((a) => a.key === ch.ancestry);
   const bg = () => BACKGROUNDS.find((b) => b.key === ch.background);
   const casts = () => !!cls()?.spellAbility && spellOptions().all.length > 0;
-  const STEPS = () => ['Class', 'Background', 'Species', 'Abilities', 'Equipment', ...(casts() ? ['Spells'] : []), 'Review'];
+  const STEPS = () => ['Class', 'Background', 'Species', 'Abilities', 'Equipment', ...(casts() ? ['Spells'] : []), 'Details', 'Review'];
   // what the class can pick at this level
   function spellOptions() {
     const c = cls();
@@ -87,6 +110,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const mod = abilityMod(finalScores(ch)[c.spellAbility]);
     const counts = spellCounts(c.key, ch.level, mod);
     const cantrips = counts.cantrips ? spellsFor(c.key, 0) : [];
+    if (c.caster === 'pact') counts.spells += arcana(ch.level);
     const spells = maxSlot ? spellsFor(c.key, maxSlot).filter((sp) => sp.level > 0) : [];
     return { all: [...cantrips, ...spells], cantrips, spells, counts, maxSlot };
   }
@@ -94,8 +118,10 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const o = spellOptions();
     const c = cls();
     const has = (list) => (n) => list.some((sp) => sp.name === n);
-    ch.cantripPicks = (c.cantrips || []).filter(has(o.cantrips)).slice(0, o.counts.cantrips);
-    ch.spellPicks = (c.spells || []).filter(has(o.spells)).slice(0, o.counts.spells);
+    ch.cantripPicks = [...new Set([...(c.cantrips || []).filter(has(o.cantrips)), ...o.cantrips.filter((sp) => sp.roll).map((sp) => sp.name), ...o.cantrips.map((sp) => sp.name)])].slice(0, o.counts.cantrips);
+    ch.spellPicks = c.caster === 'pact'
+      ? [...suggestSpells(c.key, Math.min(5, o.maxSlot), o.counts.spells - arcana(ch.level), c.spells), ...suggestSpells(c.key, 9, 999, []).map(spellByName).filter((sp, i, l) => sp.level > 5 && sp.level <= o.maxSlot && l.findIndex((x) => x.level === sp.level) === i).map((sp) => sp.name)]
+      : suggestSpells(c.key, o.maxSlot || 0, o.counts.spells, c.spells);
   }
 
   // suggested scores: put the best numbers where the class wants them
@@ -106,13 +132,27 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
   };
 
   const ready = (i) => ({ Class: !!ch.cls && (ch.level < subclassLevel(cls(), ch.rules) || !!ch.subclass), Species: !!ch.ancestry && (!anc().extraSkills || ch.extraSkills.length === anc().extraSkills), Background: skillsOk(), Abilities: abilitiesOk() })[STEPS()[i]] ?? true;
-  const abilitiesOk = () => (ch.method !== 'roll' || !!ch.rolled) && (ch.method === 'points' ? pointsSpent(ch.base) <= POINT_BUDGET : true) && (!anc()?.choose || ch.bonusPicks.length === anc().choose.count) && (ch.rules !== '2024' || bgBonusOk(bg(), ch.bgBonus));
+  const abilitiesOk = () => (ch.method !== 'roll' || !!ch.rolled) && boostUsed() === boostTotal() && (ch.method === 'points' ? pointsSpent(ch.base) <= POINT_BUDGET : true) && (!anc()?.choose || ch.bonusPicks.length === anc().choose.count) && (ch.rules !== '2024' || bgBonusOk(bg(), ch.bgBonus));
   const forRules = (x) => (x.rules || '2014') === ch.rules;
   const skillsOk = () => {
     const c = cls();
     if (!c) return false;
     return ch.skills.length === c.skillCount && (bg()?.key !== 'custom' || ch.bgSkills?.length === 2);
   };
+
+  // points from Ability Score Improvements, when starting above level 1
+  const boostTotal = () => (cls() ? boostPoints(cls(), ch.level) : 0);
+  const boostUsed = () => Object.values(ch.boosts).reduce((a, b) => a + b, 0);
+  function placeBoosts() {
+    ch.boosts = {};
+    const order = [...new Set([...cls().primary, 'con', 'dex', 'wis', 'cha', 'str', 'int'])];
+    let left = boostTotal();
+    for (const k of order) {
+      const add = Math.min(left, 20 - finalScores(ch)[k]);
+      if (add > 0) ch.boosts[k] = add;
+      left -= Math.max(0, add);
+    }
+  }
 
   // fill every gap with a sensible pick, so a beginner can press Next all the way through
   function fillIn() {
@@ -138,6 +178,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
       const [x, y] = [...bg().abilities].sort((p, q) => order.indexOf(p) - order.indexOf(q));
       ch.bgBonus = { [x]: 2, [y]: 1 };
     }
+    if (ch.placed && boostUsed() !== boostTotal()) placeBoosts();
   }
   const suits = (x) => (ch.rules === '2024' ? x.abilities?.some((k) => cls()?.primary.includes(k)) : (x.skills || []).some((k) => GOOD_SKILLS[ch.cls]?.includes(k)));
   const speciesSuits = (x) => ch.rules !== '2024' && !!cls()?.primary.some((k) => x.bonus?.[k]);
@@ -153,6 +194,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     Abilities: ['Set your abilities', 'Six numbers say what you’re naturally good at. Higher is better, and 10 is average.', 'We’ve put your best numbers where your class needs them (look for the ★). You can leave them exactly as they are.'],
     Equipment: ['Choose your equipment', 'What you’re carrying when the story starts.', 'It’s all good gear for your class, so go with what sounds like your hero. Then choose a color for your token on the map.'],
     Spells: ['Choose your spells', 'Cantrips are small magic you can use all day. Bigger spells use up a slot, and you get those back when you rest.', 'We’ve ticked good starter spells for you. Keep them, or swap any you like.'],
+    Details: ['Who are they?', 'A picture, a personality and a past. This is the part people remember.', 'All of it is optional. Stuck? Press a die for an idea, or fill in just one and come back later.'],
     Review: ['Your finished character', 'All your choices added up. You can still change anything later.', ''],
   };
   const need = (step) => ({
@@ -166,14 +208,14 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const name = steps[ch.step];
     const reach = steps.findIndex((_, i) => !ready(i));
     const nav = steps.map((x, i) => `<button type="button" class="bx-step ${i === ch.step ? 'on' : ''} ${i !== ch.step && ready(i) && i <= ch.seen ? 'done' : ''}" data-go="${i}" ${reach >= 0 && i > reach ? 'disabled' : ''}><b>${i + 1}</b><span>${x}</span></button>`).join('');
-    const body = { Species: ancestryStep, Class: classStep, Abilities: abilityStep, Background: skillStep, Equipment: gearStep, Spells: spellStep, Review: reviewStep }[name]();
+    const body = { Species: ancestryStep, Class: classStep, Abilities: abilityStep, Background: skillStep, Equipment: gearStep, Spells: spellStep, Details: detailStep, Review: reviewStep }[name]();
     const last = ch.step === steps.length - 1;
     return `<nav class="bx-steps" aria-label="Steps">${nav}</nav>
-      <div class="bx-main"><header><h1>${LEAD[name][0]}</h1><p>${LEAD[name][1]}</p>${LEAD[name][2] ? `<div class="bx-tip"><span>${LEAD[name][2]}</span>${name === 'Spells' ? '' : '<button type="button" class="btn small" data-act="forme">🎲 Pick for me</button>'}</div>` : ''}</header><div class="bx-body">${body}</div></div>
+      <div class="bx-main"><header><h1>${LEAD[name][0]}</h1><p>${LEAD[name][1]}</p>${LEAD[name][2] ? `<div class="bx-tip"><span>${LEAD[name][2]}</span>${['Spells', 'Details'].includes(name) ? '' : '<button type="button" class="btn small" data-act="forme">🎲 Pick for me</button>'}</div>` : ''}</header><div class="bx-body">${body}</div></div>
       <aside class="bx-side">${sideHtml()}</aside>
       <footer class="bx-foot"><button type="button" class="btn" data-act="quit">${ch.step ? 'Quit' : 'Cancel'}</button><span>${ready(ch.step) ? '' : need(name)}</span>
       ${ch.step ? '<button type="button" class="btn" data-go="back">Back</button>' : ''}
-      ${last ? '<button type="button" class="btn primary" data-act="finish">Create character</button>' : `<button type="button" class="btn primary" data-go="next" ${ready(ch.step) ? '' : 'disabled'}>Next: ${steps[ch.step + 1]}</button>`}</footer>`;
+      ${last ? '<button type="button" class="btn primary" data-act="finish">' + (state ? 'Save changes' : 'Create character') + '</button>' : `<button type="button" class="btn primary" data-go="next" ${ready(ch.step) ? '' : 'disabled'}>Next: ${steps[ch.step + 1]}</button>`}</footer>`;
   };
   const sideStats = () => {
     if (!cls() || !anc()) return '';
@@ -189,7 +231,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
   function sideHtml() {
     const c = cls();
     const sub = c && ch.level >= subclassLevel(c, ch.rules) ? findSubclass(c.key, ch.subclass) : null;
-    return `<div class="bx-portrait" style="--c:${c ? classColor(c.key) : '#5b4430'};--t:${ch.color}">${c ? emblem(c.key) : '<span class="emblem"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-6 4-8 8-8s7 2 8 8"/></svg></span>'}</div>
+    return `<div class="bx-portrait" style="--c:${c ? classColor(c.key) : '#5b4430'};--t:${ch.color}">${ch.portrait ? `<img src="${ch.portrait}" alt="" />` : c ? emblem(c.key) : '<span class="emblem"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-6 4-8 8-8s7 2 8 8"/></svg></span>'}</div>
       <div class="bx-name"><input id="cb-name" maxlength="40" value="${esc(ch.name)}" placeholder="Name your hero" aria-label="Name" /><button type="button" class="icon-btn" data-act="name" title="Suggest a name">🎲</button></div>
       <p class="bx-line">${[`Level ${ch.level}`, anc()?.name, c?.name].filter(Boolean).map(esc).join(' ')}${sub ? `<br>${esc(sub.name)}` : ''}</p>${sideStats()}`;
   }
@@ -248,6 +290,8 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
       <p class="muted">${ch.method === 'array' ? 'Six set numbers (15, 14, 13, 12, 10, 8). We placed them for your class; swap them however you like.' : ch.method === 'points' ? `Spend ${POINT_BUDGET} points. <b>${POINT_BUDGET - spent} left.</b>` : ch.rolled ? 'Your rolls, best ones placed for your class. Swap them however you like.' : 'Roll four dice six times and keep the best three of each.'}
         ${ch.method === 'roll' ? ` <button type="button" class="btn small" data-act="roll">🎲 ${ch.rolled ? 'Roll again' : 'Roll'}</button>` : ''}</p>
       ${ch.method !== 'roll' || ch.rolled ? `<div class="cb-abs"><div class="cb-ab head"><span></span><span>Base</span><span>${ch.rules === '2024' ? 'Background' : 'Species'}</span><b>Score</b><span>Mod</span></div>${AB.map(row).join('')}</div>` : ''}
+      ${boostTotal() ? `<div class="cb-group"><b>Level boosts: ${boostTotal()} points to add</b> <span class="muted">You’ve earned these by starting at level ${ch.level}. ${boostTotal() - boostUsed() ? `<b class="cb-warn">${boostTotal() - boostUsed()} left.</b>` : 'All spent.'}</span>
+        <div class="bx-boosts">${AB.map((k) => `<div><span>${k.toUpperCase()}</span><button type="button" data-boost="${k}:-1" ${ch.boosts[k] ? '' : 'disabled'} aria-label="Less ${k}">−</button><b>+${ch.boosts[k] || 0}</b><button type="button" data-boost="${k}:1" ${boostUsed() < boostTotal() && final[k] < 20 ? '' : 'disabled'} aria-label="More ${k}">+</button></div>`).join('')}</div></div>` : ''}
       ${dupes ? '<p class="cb-warn">Each number can only be used once. Swap two to fix it.</p>' : ''}
       ${anc()?.choose ? `<div class="cb-picks"><b>${anc().name}: +1 to two abilities</b>${AB.filter((k) => !anc().choose.not.includes(k)).map((k) => `<label class="check"><input type="checkbox" data-bonus="${k}" ${ch.bonusPicks.includes(k) ? 'checked' : ''}/> ${k.toUpperCase()}</label>`).join('')}</div>` : ''}`;
   }
@@ -269,8 +313,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const c = cls();
     return `
       <div class="cb-group"><b>Starting gear</b>${c.kits.map((k, i) => `<label class="check cb-kit"><input type="radio" name="kit" data-kit="${i}" ${ch.kit === i ? 'checked' : ''}/> <span><b>${esc(k.name)}</b><br><small class="muted">${esc(k.gear)}${k.fightingStyle ? ` · Fighting style: ${k.fightingStyle}` : ''}</small></span></label>`).join('')}</div>
-      <div class="cb-group"><b>Your color on the map</b><div class="swatch-row">${COLORS.map((c) => `<button type="button" class="cb-color ${c === ch.color ? 'on' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div></div>
-      ${ch.level > 1 && asiLevels(c).some((l) => l <= ch.level) ? '<p class="muted">Starting above level 1: ability score increases aren’t added automatically. Raise scores on the Abilities step if you want them.</p>' : ''}`;
+      <div class="cb-group"><b>Your color on the map</b><div class="swatch-row">${COLORS.map((c) => `<button type="button" class="cb-color ${c === ch.color ? 'on' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div></div>`;
   }
 
   function spellStep() {
@@ -281,7 +324,23 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const how = o.counts.how === 'prepared' ? 'Pick the spells you have ready today. You can change them after every long rest on the sheet.' : o.counts.how === 'in your spellbook' ? 'These go in your spellbook. You can add more as you find them.' : 'These are the spells you know. You learn more as you level up.';
     return `<p class="muted">${how}</p>
       ${o.cantrips.length ? `<div class="cb-group"><b>Cantrips: pick ${o.counts.cantrips}</b> <span class="muted">(${ch.cantripPicks.length} picked) · free to cast, as often as you like</span><div class="cb-spells">${o.cantrips.map((sp) => pick(sp, ch.cantripPicks, 'cantrip')).join('')}</div></div>` : ''}
-      ${o.spells.length && o.counts.spells ? `<div class="cb-group"><b>Spells: pick ${o.counts.spells}</b> <span class="muted">(${ch.spellPicks.length} picked) · each cast uses a spell slot</span><div class="cb-spells">${o.spells.map((sp) => pick(sp, ch.spellPicks, 'spellpick')).join('')}</div></div>` : ''}`;
+      ${o.spells.length && o.counts.spells ? `<div class="cb-group"><b>Spells: pick ${o.counts.spells}</b> <span class="muted">(${ch.spellPicks.length} picked) · each cast uses a spell slot${cls().caster === 'pact' && arcana(ch.level) ? ' · one each of level 6 and up, once a day' : ''}</span>
+        <input type="search" id="cb-spell-q" placeholder="Search spells" value="${esc(ch.spellQuery || '')}" aria-label="Search spells" />
+        ${Array.from({ length: o.maxSlot }, (_, i) => o.maxSlot - i).map((lv) => {
+          const list = o.spells.filter((sp) => sp.level === lv && sp.name.toLowerCase().includes((ch.spellQuery || '').toLowerCase()));
+          return list.length ? `<details class="bx-lv" data-lv="${lv}" ${ch.spellQuery || !(ch.shut || []).includes(lv) ? 'open' : ''}><summary>Level ${lv} <small class="muted">${o.spells.filter((sp) => sp.level === lv && ch.spellPicks.includes(sp.name)).length} picked</small></summary><div class="cb-spells">${list.map((sp) => pick(sp, ch.spellPicks, 'spellpick')).join('')}</div></details>` : '';
+        }).join('')}</div>` : ''}`;
+  }
+
+  function detailStep() {
+    const b = ch.bio;
+    const line = (k, label, ph) => `<label>${label}<input data-bio="${k}" maxlength="${BIO[k]}" value="${esc(b[k] || '')}" placeholder="${ph}" /></label>`;
+    const idea = (k, label, help) => `<div class="bx-idea"><div><b>${label}</b><button type="button" class="btn small" data-idea="${k}">🎲 Idea</button></div><textarea data-bio="${k}" rows="2" maxlength="${BIO[k]}" placeholder="${help}" aria-label="${label}">${esc(b[k] || '')}</textarea></div>`;
+    return `<div class="cb-group bx-pic"><b>Picture</b><div class="row"><button type="button" class="btn" data-act="portrait">${ch.portrait ? 'Change picture' : 'Choose a picture'}</button>${ch.portrait ? '<button type="button" class="btn" data-act="noportrait">Remove</button>' : ''}<span class="muted">It also becomes their token on the map.</span></div><input type="file" id="cb-portrait" accept="image/*" hidden /></div>
+      <div class="cb-group"><b>Personality</b><div class="bx-ideas">${idea('personality', 'How they act', 'What would a friend say about them?')}${idea('ideal', 'What they believe in', 'Something they’d stand up for')}${idea('bond', 'Who or what they care about', 'A person, a place, a promise')}${idea('flaw', 'Their weakness', 'What gets them into trouble?')}</div></div>
+      <div class="cb-group"><b>Looks and basics</b>${idea('look', 'What people notice first', 'Hair, clothes, a scar, the way they walk')}
+        <div class="bx-basics"><label>Alignment<select data-bio="alignment"><option value="">Not sure yet</option>${ALIGNMENTS.map((a) => `<option ${a === b.alignment ? 'selected' : ''}>${a}</option>`).join('')}</select></label>${line('age', 'Age', '24')}${line('height', 'Height', '5 ft 8')}${line('faith', 'Faith', 'A god, a cause, or nothing')}</div></div>
+      <div class="cb-group"><b>Backstory</b><textarea data-bio="backstory" rows="6" maxlength="${BIO.backstory}" placeholder="Where did they grow up? Why did they leave? Two sentences is plenty.">${esc(b.backstory || '')}</textarea></div>`;
   }
 
   function reviewStep() {
@@ -296,7 +355,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
     const s = t.sheet;
     const d = derive(s);
     const kit = c.kits[ch.kit];
-    const extra = (k) => s.abilities[k] - ch.base[k];
+    const extra = (k) => s.abilities[k] - ch.base[k] - (ch.boosts[k] || 0);
     const name = (k) => ABILITIES.find((x) => x.key === k).name;
     const sum = (label, total, how) => `<div><span>${label}</span><b>${total}</b><small>${how}</small></div>`;
     return `<div class="cb-review">
@@ -310,8 +369,8 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
         ${sum('Passive perception', d.passivePerception, `10 ${signed(d.skills.perception)} Perception`)}
         ${d.spellDC === null ? '' : sum('Spell save DC', d.spellDC, `8 ${signed(d.prof)} proficiency ${signed(d.mods[s.spellAbility])} ${name(s.spellAbility)}`) + sum('Spell attack', signed(d.spellAttack), `${signed(d.prof)} proficiency ${signed(d.mods[s.spellAbility])} ${name(s.spellAbility)}`)}</div>
       <h2>Abilities</h2>
-      <div class="table-scroll"><table class="sum-table"><thead><tr><th>Ability</th><th>Base</th><th>${ch.rules === '2024' ? 'Background' : 'Species'}</th><th>Total</th><th>Modifier</th><th>Saving throw</th></tr></thead><tbody>
-        ${AB.map((k) => `<tr><th>${name(k)}</th><td>${ch.base[k]}</td><td>${extra(k) ? `+${extra(k)}` : '<span class="dash">–</span>'}</td><td>${s.abilities[k]}</td><td><b>${signed(d.mods[k])}</b></td><td class="${s.saves.includes(k) ? 'trained' : ''}">${signed(d.saves[k])}</td></tr>`).join('')}</tbody></table></div>
+      <div class="table-scroll"><table class="sum-table"><thead><tr><th>Ability</th><th>Base</th><th>${ch.rules === '2024' ? 'Background' : 'Species'}</th>${boostTotal() ? '<th>Level boosts</th>' : ''}<th>Total</th><th>Modifier</th><th>Saving throw</th></tr></thead><tbody>
+        ${AB.map((k) => `<tr><th>${name(k)}</th><td>${ch.base[k]}</td><td>${extra(k) ? `+${extra(k)}` : '<span class="dash">–</span>'}</td>${boostTotal() ? `<td>${ch.boosts[k] ? `+${ch.boosts[k]}` : '<span class="dash">–</span>'}</td>` : ''}<td>${s.abilities[k]}</td><td><b>${signed(d.mods[k])}</b></td><td class="${s.saves.includes(k) ? 'trained' : ''}">${signed(d.saves[k])}</td></tr>`).join('')}</tbody></table></div>
       <h2>Skills</h2><p class="muted">Ability modifier, plus your proficiency bonus where you’re trained (in gold)${Object.values(s.skills).includes(2) ? ', doubled for expertise' : ''}.</p>
       <div class="sum-skills">${SKILLS.map((k) => `<div class="${s.skills[k.key] ? 'trained' : ''}"><span>${k.name} <small>${k.ability.toUpperCase()}</small></span><b>${signed(d.skills[k.key])}</b></div>`).join('')}</div>
       <h2>Attacks</h2>
@@ -350,6 +409,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
         ch.ancestry = key;
         ch.bonusPicks = [];
         ch.extraSkills = [];
+        ch.boosts = {}; // spread again, in case the new species already hits 20
         fillIn();
       };
       const placeScores = () => {
@@ -357,6 +417,7 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
         suggest(STANDARD_ARRAY);
         ch.slot = Object.fromEntries(AB.map((k) => [k, STANDARD_ARRAY.indexOf(ch.base[k])]));
         ch.placed = true;
+        placeBoosts();
       };
       function pickForMe() {
         const at = STEPS()[ch.step];
@@ -402,11 +463,19 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
           ch.bgBonus = {};
           fillIn();
         } else if (b.dataset.act === 'forme') pickForMe();
+        else if (b.dataset.idea) ch.bio[b.dataset.idea] = pick1(IDEAS[b.dataset.idea].filter((x) => x !== ch.bio[b.dataset.idea]));
+        else if (b.dataset.act === 'portrait') return form.querySelector('#cb-portrait').click();
+        else if (b.dataset.act === 'noportrait') ch.portrait = '';
+        else if (b.dataset.boost) {
+          const [k, n] = b.dataset.boost.split(':');
+          ch.boosts[k] = Math.max(0, (ch.boosts[k] || 0) + Number(n));
+        }
         else if (b.dataset.act === 'name') ch.name = randomName();
         else if (b.dataset.act === 'quit') return onCancel?.(!!ch.cls);
         else if (b.dataset.act === 'finish') {
           try {
-            return onDone({ ...buildCharacter(choice()), color: ch.color });
+            const { result, spellQuery, step, seen, portrait, bio, ...build } = ch;
+            return onDone({ ...buildCharacter(choice()), color: ch.color, portrait, build });
           } catch (err) {
             return toast(err.message, 'error');
           }
@@ -432,9 +501,11 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
             ch.slot = Object.fromEntries(AB.map((k) => [k, STANDARD_ARRAY.indexOf(ch.base[k])]));
           }
           if (ch.method === 'roll' && ch.rolled) assignPool(ch.rolled);
+          placeBoosts();
         } else if (b.dataset.act === 'roll') {
           ch.rolled = rollScores();
           assignPool(ch.rolled);
+          placeBoosts();
         } else if (b.dataset.pb) {
           const [k, d] = b.dataset.pb.split(':');
           ch.base[k] = Math.max(8, Math.min(15, ch.base[k] + Number(d)));
@@ -477,7 +548,22 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
         else if (t.dataset.kit) ch.kit = Number(t.dataset.kit);
         else if (t.dataset.bgbonus) ch.bgBonus = { ...ch.bgBonus, [t.dataset.bgbonus]: Number(t.value) };
         else if (t.dataset.cantrip) toggle(ch.cantripPicks, t.dataset.cantrip, spellOptions().counts.cantrips);
-        else if (t.dataset.spellpick) toggle(ch.spellPicks, t.dataset.spellpick, spellOptions().counts.spells);
+        else if (t.dataset.spellpick) {
+          const n = t.dataset.spellpick;
+          const lv = spellByName(n).level;
+          const high = ch.spellPicks.filter((x) => spellByName(x).level > 5);
+          const full = cls().caster === 'pact' && (lv > 5 ? high.some((x) => spellByName(x).level === lv) : ch.spellPicks.length - high.length >= spellOptions().counts.spells - arcana(ch.level));
+          toggle(ch.spellPicks, n, full ? 0 : spellOptions().counts.spells);
+        } else if (t.dataset.bio) {
+          ch.bio[t.dataset.bio] = t.value;
+          return;
+        } else if (t.id === 'cb-portrait') {
+          if (t.files[0]) shrinkPortrait(t.files[0]).then((p) => {
+            ch.portrait = p;
+            rerender();
+          }, (err) => toast(err.message, 'error'));
+          return;
+        }
         else if (t.id === 'cb-name') {
           ch.name = t.value;
           return;
@@ -490,10 +576,22 @@ export function mountBuilder(root, { preset = {}, onDone, onCancel }) {
         else return;
         rerender();
       });
+      form.addEventListener('toggle', (e) => {
+        if (!e.target.dataset?.lv || ch.spellQuery) return;
+        const lv = Number(e.target.dataset.lv);
+        ch.shut = [...(ch.shut || []).filter((x) => x !== lv), ...(e.target.open ? [] : [lv])];
+      }, true);
       form.addEventListener('input', (e) => {
         if (e.target.id === 'cb-name') ch.name = e.target.value;
+        else if (e.target.dataset.bio) ch.bio[e.target.dataset.bio] = e.target.value;
+        else if (e.target.id === 'cb-spell-q') {
+          ch.spellQuery = e.target.value;
+          const at = e.target.selectionStart;
+          rerender();
+          form.querySelector('#cb-spell-q').setSelectionRange(at, at);
+        }
       });
-      if (ch.cls) {
+      if (ch.cls && !state) {
         ch.background = goodBackground();
         fillIn();
         placeScores();
@@ -529,6 +627,12 @@ export async function openLevelUp(token) {
   try {
     const r = levelUp(token, asi, f.get('subclass') || '');
     toast(`Level ${r.level}! ${r.changes.join(', ')}`, 'good');
+    // keep the builder's own record in step, so the character can still be edited
+    if (token.build) {
+      const boosts = { ...token.build.boosts };
+      for (const [k, v] of Object.entries(asi)) boosts[k] = (boosts[k] || 0) + v;
+      r.patch.build = { ...token.build, level: r.level, boosts, subclass: r.patch.sheet.subclassKey || '' };
+    }
     return r.patch;
   } catch (err) {
     toast(err.message, 'error');

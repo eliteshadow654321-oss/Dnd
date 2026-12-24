@@ -30,7 +30,9 @@ export function castSpell(token, name, slot) {
   const mod = sheet.spellAbility ? mods : 0;
   let used = 0;
   if (spell.level > 0) {
-    const free = (i) => sheet.slots[i] && sheet.slots[i].used < sheet.slots[i].max;
+    // a warlock's 6th to 9th level slots are Mystic Arcanum: only for the spell of that very level
+    const pact = classOf(sheet)?.caster === 'pact';
+    const free = (i) => sheet.slots[i] && sheet.slots[i].used < sheet.slots[i].max && !(pact && i > 4 && i !== spell.level - 1);
     let i = slot ? slot - 1 : -1;
     if (slot && (slot < spell.level || !free(i))) return { error: `No ${ORD(slot)}-level slot left for ${spell.name}.` };
     if (!slot) for (let k = spell.level - 1; k < 9; k++) if (free(k)) { i = k; break; }
@@ -82,8 +84,8 @@ export function shortRest(token, spend, rollFn = rollDice) {
   const maxHp = token.maxHp || 0;
   const hp = Math.min(maxHp, Math.max(0, token.hp || 0) + healed);
   if (n) lines.push(`spent ${n} hit ${n === 1 ? 'die' : 'dice'} (d${die} ${con >= 0 ? '+' : ''}${con} each) and got back ${hp - Math.max(0, token.hp || 0)} hit points`);
-  if (classOf(sheet)?.caster === 'pact' && sheet.slots.some((s) => s.used)) {
-    sheet.slots.forEach((s) => (s.used = 0));
+  if (classOf(sheet)?.caster === 'pact' && sheet.slots.some((s, i) => i < 5 && s.used)) {
+    sheet.slots.forEach((s, i) => i < 5 && (s.used = 0));
     lines.push('pact magic slots are back');
   }
   const attacks = (token.attacks || []).map((a) => (a.maxUses && a.recharge === 'short' ? { ...a, uses: a.maxUses } : a));

@@ -222,3 +222,24 @@ html:has(body.page) { height: auto; min-height: 100%; }
 
 /* names keep their own upper and lower case */
 .char-main h2, .page .hero-name, .page .done h1 { font-family: var(--serif); letter-spacing: 0; }
+
+.emblem img, .bx-portrait img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.bx-portrait { overflow: hidden; }
+.bx-side .bx-portrait:has(img) { height: auto; aspect-ratio: 1; }
+.bx-boosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.bx-boosts > div { display: flex; align-items: center; gap: 8px; }
+.bx-boosts span { width: 34px; color: var(--muted); font-weight: 700; }
+.bx-boosts b { min-width: 24px; text-align: center; }
+.bx-boosts button { width: 32px; height: 32px; border-radius: 7px; border: 1px solid var(--line); background: #33261b; cursor: pointer; }
+.bx-boosts button:disabled { opacity: 0.35; cursor: default; }
+.bx-lv { border-top: 1px solid var(--line); }
+.bx-lv summary { cursor: pointer; padding: 11px 0; font-weight: 700; font-size: 15.5px; }
+.bx-lv .cb-spells { margin: 0 0 12px; }
+.bx-ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.bx-idea { display: grid; gap: 6px; }
+.bx-idea > div { display: flex; justify-content: space-between; align-items: center; }
+.bx-idea > div b { font-size: 14px; color: #dccaa8; }
+.bx-idea textarea, .page .cb-group textarea { resize: vertical; }
+.bx-basics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 8px; }
+.bx-pic .row > .btn { flex: none; }
+@media (max-width: 640px) { .bx-ideas { grid-template-columns: 1fr; } .bx-pic .row { flex-wrap: wrap; } }

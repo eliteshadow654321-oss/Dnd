@@ -48,7 +48,7 @@ function spellbookHtml(sheet, editable) {
     if (parts.length) hint = `A level ${sheet.level} ${cls.name.toLowerCase()} gets ${parts.join(' and ')}.`;
   }
   const pool = (caster ? spellsFor(cls.key, Math.max(maxSlot, 0)) : SPELLS).filter((sp) => !sheet.spellList.some((n) => n.toLowerCase() === sp.name.toLowerCase()));
-  const byLv = [0, 1, 2, 3].map((lv) => [lv, pool.filter((sp) => sp.level === lv)]).filter(([, l]) => l.length);
+  const byLv = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => [lv, pool.filter((sp) => sp.level === lv)]).filter(([, l]) => l.length);
   return `<div class="spellbook"><h3>Spellbook ${hint ? `<small class="muted">${hint}</small>` : ''}</h3>
     ${levels.length ? levels.map((lv) => {
       const sl = sheet.slots[lv - 1];
@@ -136,6 +136,8 @@ export async function openSheet(sceneId, token) {
         <label>Spell notes<textarea name="spells" rows="3" ${ro} placeholder="Anything about your magic the list above doesn’t cover">${esc(sheet.spells)}</textarea></label>
         <div class="coins"><span>Coins</span>${COINS.map(([k, n]) => `<label title="${n} pieces">${k}<input name="coin-${k}" type="number" min="0" value="${sheet.coins[k]}" ${ro}/></label>`).join('')}</div>
         <label>Inventory<textarea name="inventory" rows="3" ${ro}>${esc(sheet.inventory)}</textarea></label>
+        ${[['personality', 'Personality'], ['ideal', 'Ideal'], ['bond', 'Bond'], ['flaw', 'Flaw'], ['look', 'Looks']].map(([k, l]) => `<label>${l}<textarea name="bio-${k}" rows="2" ${ro}>${esc(sheet.bio[k])}</textarea></label>`).join('')}
+        <label>Backstory<textarea name="bio-backstory" rows="3" ${ro}>${esc(sheet.bio.backstory)}</textarea></label>
         <label>Notes<textarea name="notes" rows="3" ${ro}>${esc(sheet.notes)}</textarea></label>
       </div>
     </div>
@@ -154,6 +156,7 @@ export async function openSheet(sceneId, token) {
       return { max, used: Math.min(sl.used, max) };
     });
     for (const k of ['features', 'spells', 'inventory', 'notes']) sheet[k] = f.get(k) ?? sheet[k];
+    for (const k of Object.keys(sheet.bio)) sheet.bio[k] = f.get(`bio-${k}`) ?? sheet.bio[k];
     for (const [k] of COINS) if (f.has(`coin-${k}`)) sheet.coins[k] = Number(f.get(`coin-${k}`)) || 0;
     sheet = cleanSheet(sheet);
   };

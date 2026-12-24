@@ -3,7 +3,7 @@ import { $, esc, modal, toast, initials } from './util.js';
 import { siteNav } from './site.js';
 import { emblem, classColor } from './emblems.js';
 import { mountBuilder, quickHero, openLevelUp } from './builder.js';
-import { savedChars, saveChar, removeChar, charSummary, downloadChar, charToken } from './savedchars.js';
+import { savedChars, saveChar, removeChar, charSummary, downloadChar, charToken, portraitIn } from './savedchars.js';
 import { CLASSES, ANCESTRIES, BACKGROUNDS } from './shared/builder.js';
 import { ABILITIES, SKILLS, cleanSheet, derive, signed } from './shared/sheet.js';
 import { importCharacter } from './shared/sheetimport.js';
@@ -18,6 +18,7 @@ let query = '';
 let building = false;
 
 const classKey = (c) => c.sheet?.classKey || CLASSES.find((x) => x.name === c.sheet?.cls)?.key || '';
+const face = (c) => (c.portrait ? `<span class="emblem" style="--c:${classColor(classKey(c))}"><img src="${esc(c.portrait)}" alt="" /></span>` : emblem(classKey(c)));
 const go = (hash) => {
   if (location.hash === hash) route();
   else location.hash = hash;
@@ -37,8 +38,8 @@ function renderGrid() {
   const q = query.trim().toLowerCase();
   const list = savedChars().filter((c) => `${c.name} ${charSummary(c)}`.toLowerCase().includes(q));
   $('#grid').innerHTML = list.map((c) => `<article class="char-card" style="--c:${classColor(classKey(c))}">
-      <a class="char-main" href="#c/${esc(c.savedId)}">${emblem(classKey(c))}<div><h2>${esc(c.name || 'Unnamed')}</h2><p>${esc(charSummary(c))}</p><p class="muted">${c.maxHp ?? '–'} HP · AC ${c.ac ?? '–'}</p></div></a>
-      <div class="char-acts"><a href="#c/${esc(c.savedId)}">View</a><button type="button" data-act="level" data-id="${esc(c.savedId)}">Level up</button><button type="button" data-act="copy" data-id="${esc(c.savedId)}">Copy</button><button type="button" data-act="forget" data-id="${esc(c.savedId)}">Delete</button></div>
+      <a class="char-main" href="#c/${esc(c.savedId)}">${face(c)}<div><h2>${esc(c.name || 'Unnamed')}</h2><p>${esc(charSummary(c))}</p><p class="muted">${c.maxHp ?? '–'} HP · AC ${c.ac ?? '–'}</p></div></a>
+      <div class="char-acts">${c.build ? `<a href="#edit/${esc(c.savedId)}">Edit</a>` : `<a href="#c/${esc(c.savedId)}">View</a>`}<button type="button" data-act="level" data-id="${esc(c.savedId)}">Level up</button><button type="button" data-act="copy" data-id="${esc(c.savedId)}">Copy</button><button type="button" data-act="forget" data-id="${esc(c.savedId)}">Delete</button></div>
     </article>`).join('') || (query ? '<div class="empty-state"><b>No one matches that.</b></div>'
     : '<div class="empty-state"><b>No characters yet</b><p>It takes a few minutes, and you don’t need to know the rules. Good choices are filled in for you.</p><a class="btn primary" href="#new">Create your first character</a></div>');
 }
@@ -54,9 +55,14 @@ function renderOne(id) {
     const i = l.indexOf(':');
     return `<p>${i > 0 && i < 70 ? `<b>${esc(l.slice(0, i))}</b>${esc(l.slice(i))}` : esc(l)}</p>`;
   }).join('')}</section>` : '');
+  const who = (b) => {
+    const facts = [['Alignment', b.alignment], ['Age', b.age], ['Height', b.height], ['Faith', b.faith]].filter(([, v]) => v);
+    const lines = [['Looks', b.look], ['Personality', b.personality], ['Ideal', b.ideal], ['Bond', b.bond], ['Flaw', b.flaw], ['Backstory', b.backstory]].filter(([, v]) => v);
+    return facts.length || lines.length ? `<section class="panel"><h2>About</h2>${facts.length ? `<p>${facts.map(([k, v]) => `<b>${k}:</b> ${esc(v)}`).join(' · ')}</p>` : ''}${lines.map(([k, v]) => `<p style="white-space:pre-line"><b>${k}:</b> ${esc(v)}</p>`).join('')}</section>` : '';
+  };
   root.innerHTML = `<a class="crumb" href="#">← My characters</a>
-    <header class="class-hero" style="--c:${classColor(classKey(c))}">${emblem(classKey(c))}<div><h1 class="hero-name">${esc(c.name)}</h1><p>${esc(charSummary(c))}</p></div>
-      <div class="head-actions"><button type="button" class="btn" data-act="rename" data-id="${esc(id)}">Rename</button><button type="button" class="btn" data-act="download" data-id="${esc(id)}">Download</button><button type="button" class="btn primary" data-act="level" data-id="${esc(id)}">Level up</button></div></header>
+    <header class="class-hero" style="--c:${classColor(classKey(c))}">${face(c)}<div><h1 class="hero-name">${esc(c.name)}</h1><p>${esc(charSummary(c))}</p></div>
+      <div class="head-actions">${c.build ? `<a class="btn" href="#edit/${esc(id)}">Edit</a>` : `<button type="button" class="btn" data-act="rename" data-id="${esc(id)}">Rename</button>`}<button type="button" class="btn" data-act="download" data-id="${esc(id)}">Download</button><button type="button" class="btn primary" data-act="level" data-id="${esc(id)}">Level up</button></div></header>
     <div class="stat-row">${ABILITIES.map((a) => `<div><small>${a.name}</small><b>${signed(d.mods[a.key])}</b><span>${s.abilities[a.key]}</span></div>`).join('')}</div>
     <div class="fact-row"><div><small>Hit points</small><b>${c.maxHp ?? '–'}</b></div><div><small>Armor class</small><b>${c.ac ?? '–'}</b></div><div><small>Initiative</small><b>${signed(c.initMod || 0)}</b></div><div><small>Speed</small><b>${c.speed ?? 30} ft</b></div><div><small>Proficiency</small><b>${signed(d.prof)}</b></div><div><small>Passive perception</small><b>${d.passivePerception}</b></div>${d.spellDC === null ? '' : `<div><small>Spell save DC</small><b>${d.spellDC}</b></div>`}</div>
     <div class="sheet-view"><div>
@@ -67,8 +73,8 @@ function renderOne(id) {
         const sp = spellByName(n);
         return `<details class="spell-line"><summary><b>${esc(n)}</b><small class="muted">${sp ? (sp.level ? `Level ${sp.level}` : 'Cantrip') : ''}</small></summary>${sp ? `<p>${esc(sp.text)}</p>` : ''}</details>`;
       }).join('')}</section>` : ''}
-      ${block('Features', s.features)}${block('Equipment', s.inventory)}${block('Notes', s.notes)}</div></div>
-    <p class="muted">To change anything else, bring them to a table (Tokens, then your saved characters) and open their sheet.</p>`;
+      ${who(s.bio)}${block('Features', s.features)}${block('Equipment', s.inventory)}${block('Notes', s.notes)}</div></div>
+    <p class="muted">At a table, find them under Tokens. Their sheet there also tracks hit points, spell slots and coins.</p>`;
   window.scrollTo(0, 0);
 }
 
@@ -92,16 +98,17 @@ function renderQuick() {
       <p class="bx-line">Level 1 ${esc(ANCESTRIES.find((x) => x.key === pick.ancestry).name)} ${c.name}</p><button type="button" class="btn primary" id="quick-go">Create character</button></aside></div>`;
 }
 
-function renderBuilder() {
+function renderBuilder(old) {
   document.title = 'Create a character — Emberhold';
   building = true;
   mountBuilder(root, {
+    state: old ? { ...old.build, name: old.name, bio: { ...old.sheet.bio }, portrait: old.portrait || '' } : null,
     preset: { cls: params.get('class'), subclass: params.get('subclass') },
-    onDone: finished,
+    onDone: (t) => finished(old ? { ...t, savedId: old.savedId, sheet: { ...t.sheet, notes: old.sheet.notes, coins: old.sheet.coins } } : t),
     onCancel: async (started) => {
-      if (started && !(await modal('<h2>Stop making this character?</h2><p class="muted">The choices you’ve made so far won’t be kept.</p><div class="actions"><button class="btn" value="cancel">Keep building</button><button class="btn danger">Stop</button></div>'))) return;
+      if (started && !(await modal(`<h2>${old ? 'Leave without saving?' : 'Stop making this character?'}</h2><p class="muted">The choices you’ve made ${old ? 'here' : 'so far'} won’t be kept.</p><div class="actions"><button class="btn" value="cancel">Keep building</button><button class="btn danger">${old ? 'Leave' : 'Stop'}</button></div>`))) return;
       building = false;
-      go('#');
+      go(old ? `#c/${old.savedId}` : '#');
     },
   });
 }
@@ -114,9 +121,9 @@ function finished(token) {
   } catch {
     return toast('This browser wouldn’t save it. Check that storage isn’t blocked or full.', 'error');
   }
-  if (table) {
+  if (table && !token.savedId) {
     localStorage.setItem('emberhold:bring', JSON.stringify({ code: table, seat, savedId: c.savedId, at: Date.now() }));
-    root.innerHTML = `<div class="empty-state done">${emblem(classKey(c))}<h1>${esc(c.name)} is ready</h1><p>They’re on the map at your table. Switch back to your table’s tab to play.</p>
+    root.innerHTML = `<div class="empty-state done">${face(c)}<h1>${esc(c.name)} is ready</h1><p>They’re on the map at your table. Switch back to your table’s tab to play.</p>
       <p class="muted">Closed that tab? Open the table again and add them from Tokens, under your saved characters.</p><div class="row"><button type="button" class="btn primary" id="back-table">Back to the table</button><a class="btn" href="#c/${esc(c.savedId)}">See their sheet</a></div></div>`;
     $('#back-table').addEventListener('click', () => {
       window.close();
@@ -145,7 +152,7 @@ root.addEventListener('click', async (e) => {
   const act = b.dataset.act;
   if (act === 'download') return downloadChar(c);
   if (act === 'copy') {
-    saveChar({ ...charToken(c), name: `${c.name} (copy)`.slice(0, 40) });
+    saveChar({ ...charToken(c), portrait: c.portrait, build: c.build, name: `${c.name} (copy)`.slice(0, 40) });
     toast('Copied.', 'good');
   } else if (act === 'level') {
     if (!c.sheet?.level || !classKey(c)) return toast('Only characters made with the builder can level up here.', 'error');
@@ -175,8 +182,9 @@ root.addEventListener('change', async (e) => {
     renderQuick();
   } else if (e.target.id === 'import-file' && e.target.files[0]) {
     try {
-      const { source, found, ...r } = importCharacter(await e.target.files[0].text());
-      const c = saveChar({ kind: 'pc', color: '#e8a33d', hp: r.maxHp, initMod: derive(r.sheet).mods.dex, ...r, name: r.name || 'Imported hero' });
+      const text = await e.target.files[0].text();
+      const { source, found, ...r } = importCharacter(text);
+      const c = saveChar({ kind: 'pc', color: '#e8a33d', hp: r.maxHp, initMod: derive(r.sheet).mods.dex, ...r, name: r.name || 'Imported hero', portrait: portraitIn(text) });
       toast(`${c.name} is saved.`, 'good');
       go(`#c/${c.savedId}`);
     } catch (err) {
@@ -190,9 +198,13 @@ window.addEventListener('beforeunload', (e) => building && e.preventDefault());
 function route() {
   const h = location.hash.slice(1);
   building = false;
-  document.body.classList.toggle('building', h === 'build');
+  document.body.classList.toggle('building', h === 'build' || h.startsWith('edit/'));
   if (h === 'new') return params.get('class') ? go('#build') : renderMethods();
   if (h === 'build') return renderBuilder();
+  if (h.startsWith('edit/')) {
+    const c = savedChars().find((x) => x.savedId === h.slice(5));
+    return c?.build ? renderBuilder(c) : go('#');
+  }
   if (h === 'quick') return renderQuick();
   if (h.startsWith('c/')) return renderOne(h.slice(2));
   renderList();

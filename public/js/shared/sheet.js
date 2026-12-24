@@ -25,6 +25,9 @@ export const abilityMod = (score) => Math.floor(((Number(score) || 10) - 10) / 2
 export const profForLevel = (level) => 2 + Math.floor((Math.max(1, Math.min(20, level || 1)) - 1) / 4);
 export const signed = (n) => (n >= 0 ? `+${n}` : `${n}`);
 
+/** Who they are, and how long each part may be. */
+export const BIO = { alignment: 40, faith: 60, age: 30, height: 30, look: 300, personality: 300, ideal: 300, bond: 300, flaw: 300, backstory: 4000 };
+
 export function blankSheet() {
   return {
     cls: '', race: '', level: 1,
@@ -32,7 +35,7 @@ export function blankSheet() {
     saves: [], skills: {},
     slots: Array.from({ length: 9 }, () => ({ max: 0, used: 0 })),
     spellAbility: '',
-    features: '', spells: '', inventory: '', notes: '',
+    features: '', spells: '', inventory: '', notes: '', bio: Object.fromEntries(Object.keys(BIO).map((k) => [k, ''])),
     spellList: [], hitDiceUsed: 0, death: { s: 0, f: 0 }, coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
   };
 }
@@ -65,6 +68,7 @@ export function cleanSheet(s) {
   out.spells = text(s.spells, 4000);
   out.inventory = text(s.inventory, 4000);
   out.notes = text(s.notes, 4000);
+  for (const [k, max] of Object.entries(BIO)) out.bio[k] = text(s.bio?.[k], max);
   // spells the character knows or has prepared (names from the spell list)
   if (Array.isArray(s.spellList)) {
     const seen = new Set();
