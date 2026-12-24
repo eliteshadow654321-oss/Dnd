@@ -8,6 +8,7 @@ import { CLASSES, ANCESTRIES, BACKGROUNDS } from './shared/builder.js';
 import { ABILITIES, SKILLS, cleanSheet, derive, signed } from './shared/sheet.js';
 import { importCharacter } from './shared/sheetimport.js';
 import { spellByName } from './shared/spells.js';
+import { itemName } from './shared/gear.js';
 
 siteNav('characters');
 const root = $('#page');
@@ -73,7 +74,7 @@ function renderOne(id) {
         const sp = spellByName(n);
         return `<details class="spell-line"><summary><b>${esc(n)}</b><small class="muted">${sp ? (sp.level ? `Level ${sp.level}` : 'Cantrip') : ''}</small></summary>${sp ? `<p>${esc(sp.text)}</p>` : ''}</details>`;
       }).join('')}</section>` : ''}
-      ${who(s.bio)}${block('Features', s.features)}${block('Equipment', s.inventory)}${block('Notes', s.notes)}</div></div>
+      ${who(s.bio)}${block('Features', s.features)}${s.items?.length || s.inventory ? `<section class="panel"><h2>Equipment</h2><p>${(s.items || []).map((i) => `${i.on ? '<b>' : ''}${esc(itemName(i))}${i.n > 1 ? ` ×${i.n}` : ''}${i.on ? '</b>' : ''}`).join(', ')}</p>${s.inventory ? `<p>${esc(s.inventory)}</p>` : ''}<p class="muted">${['pp', 'gp', 'ep', 'sp', 'cp'].filter((k) => s.coins[k]).map((k) => `${s.coins[k]} ${k}`).join(', ') || 'No coins'}</p></section>` : ''}${block('Notes', s.notes)}</div></div>
     <p class="muted">At a table, find them under Tokens. Their sheet there also tracks hit points, spell slots and coins.</p>`;
   window.scrollTo(0, 0);
 }
@@ -98,13 +99,15 @@ function renderQuick() {
       <p class="bx-line">Level 1 ${esc(ANCESTRIES.find((x) => x.key === pick.ancestry).name)} ${c.name}</p><button type="button" class="btn primary" id="quick-go">Create character</button></aside></div>`;
 }
 
+// coins only change when the shopping does
+const shopped = (b) => JSON.stringify([!!b.shop, b.shop ? b.cart : 0, b.shop ? b.gold : 0, b.background]);
 function renderBuilder(old) {
   document.title = 'Create a character — Emberhold';
   building = true;
   mountBuilder(root, {
     state: old ? { ...old.build, name: old.name, bio: { ...old.sheet.bio }, portrait: old.portrait || '' } : null,
     preset: { cls: params.get('class'), subclass: params.get('subclass') },
-    onDone: (t) => finished(old ? { ...t, savedId: old.savedId, sheet: { ...t.sheet, notes: old.sheet.notes, coins: old.sheet.coins } } : t),
+    onDone: (t) => finished(old ? { ...t, savedId: old.savedId, sheet: { ...t.sheet, notes: old.sheet.notes, ...(shopped(old.build) === shopped(t.build) ? { coins: old.sheet.coins } : {}) } } : t),
     onCancel: async (started) => {
       if (started && !(await modal(`<h2>${old ? 'Leave without saving?' : 'Stop making this character?'}</h2><p class="muted">The choices you’ve made ${old ? 'here' : 'so far'} won’t be kept.</p><div class="actions"><button class="btn" value="cancel">Keep building</button><button class="btn danger">${old ? 'Leave' : 'Stop'}</button></div>`))) return;
       building = false;

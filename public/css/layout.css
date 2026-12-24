@@ -69,3 +69,91 @@
 .tc-name { font-family: var(--serif); letter-spacing: 0; }
 @media (max-width: 980px) { .hint { bottom: 58px; width: max-content; max-width: calc(100% - 24px); white-space: normal; text-align: center; border-radius: 12px; } }
 @media (max-width: 760px) { .toolbar .tool span { display: none; } }
+
+/* ---------- the character sheet at the table ---------- */
+.modal.sheet-modal { width: min(1080px, 97vw); max-height: 95vh; }
+.modal.sheet-modal > .frame-corners { display: none; }
+.modal.sheet-modal form { max-height: calc(95vh - 44px); }
+.cs { display: grid; gap: 12px; align-content: start; }
+.cs h3 { margin: 0 0 6px; font: 700 14.5px var(--sans); letter-spacing: 0; text-transform: none; color: #dccaa8; }
+.cs-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.cs-face { width: 68px; height: 68px; border-radius: 12px; background-size: cover; background-position: center; display: grid; place-items: center; font: 700 24px var(--serif); color: #111; flex: none; }
+.cs-who { flex: 1; min-width: 200px; }
+.cs-who h2 { margin: 0; font: 700 26px/1.1 var(--serif); letter-spacing: 0; overflow-wrap: anywhere; }
+.cs-who p { margin: 4px 0 0; color: #cdbb9c; }
+.cs-hp { display: grid; gap: 6px; min-width: 230px; }
+.cs-hpnum { font-size: 17px; }
+.cs-hpnum b { font: 700 28px var(--serif); }
+.cs-hpnum small { margin-left: 8px; color: var(--muted); }
+.cs-hp > i { display: block; height: 7px; border-radius: 4px; background: #120d0a; overflow: hidden; }
+.cs-hp u { display: block; height: 100%; }
+.cs-hpset { display: flex; gap: 6px; }
+.cs-hpset input { width: 74px; padding: 5px 8px; }
+.cs-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+.cs-bar span { flex: 1; }
+.cs .ab { background: #211811; border-color: #3a2b1f; padding: 8px 4px; }
+.cs .ab-roll small { letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
+.cs .ab-roll i { font-style: normal; }
+.cs .ab > span { color: var(--muted); }
+.cs-cols { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 18px; align-items: start; }
+.cs-left { display: grid; gap: 14px; }
+.cs-left p { margin: 0 0 4px; }
+.cs-left p > b { float: right; }
+.cs-saves { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.cs .skill { padding: 1px 0; }
+.cs-right { display: grid; gap: 12px; min-width: 0; }
+.cs-badges { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+.cs-badges > * { all: unset; box-sizing: border-box; display: grid; justify-items: center; text-align: center; background: #211811; border: 1px solid #3a2b1f; border-radius: 9px; padding: 8px 4px; font-size: 12.5px; color: var(--muted); }
+.cs-badges button { cursor: pointer; }
+.cs-badges button:hover, .cs-badges button:focus-visible { border-color: var(--gold); }
+.cs-badges b { font: 700 21px var(--serif); color: var(--text); }
+.cs-tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.cs-tabs button { border: 0; background: none; padding: 10px 13px; cursor: pointer; font: 700 14.5px var(--sans); color: var(--muted); border-bottom: 3px solid transparent; white-space: nowrap; }
+.cs-tabs button:hover { color: var(--text); }
+.cs-tabs button.on { color: var(--text); border-bottom-color: var(--ember); }
+.cs-body { display: grid; gap: 12px; align-content: start; min-height: 320px; }
+.cs-body p { margin: 0; }
+.cs-body textarea { width: 100%; resize: vertical; }
+.cs-atk { width: 100%; border-collapse: collapse; }
+.cs-atk th, .cs-atk td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid #33261b; }
+.cs-atk thead th { color: var(--muted); font-size: 12.5px; }
+.cs-atk small { color: var(--muted); font-weight: 400; }
+.cs-die { border: 1px solid #5a4330; border-radius: 7px; background: #2e2219; padding: 5px 11px; font-weight: 700; cursor: pointer; }
+.cs-die:hover { border-color: var(--gold); }
+.cs-acts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 20px; margin: 0; }
+.cs-acts dt { font-weight: 700; }
+.cs-acts dd { margin: 0; color: #cdbb9c; }
+.cs-slots { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.cs .spellbook { margin: 0; border: 0; padding: 0; }
+.cs .sb-level h4, .cs-shelf h4 { font: 700 13.5px var(--sans); letter-spacing: 0; text-transform: none; color: #dccaa8; margin: 12px 0 4px; }
+.cs .sb-row summary small, .cs .sb-row details p { font-size: 13px; }
+.cs-purse { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cs-purse label { display: flex; align-items: center; gap: 5px; }
+.cs-purse input { width: 66px; padding: 5px 7px; }
+.cs-purse span { margin-left: auto; }
+.cs-item, .cs-shelf > div { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #33261b; }
+.cs-item > div, .cs-shelf > div > div { flex: 1; min-width: 0; }
+.cs-item small, .cs-shelf small { display: block; color: #cdbb9c; font-size: 13px; }
+.cs-item select { width: 76px; padding: 4px 6px; }
+.cs-on { width: 20px; flex: none; }
+.cs-on input { width: 18px; height: 18px; }
+.cs-qty { display: flex; align-items: center; gap: 7px; }
+.cs-qty button { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #5a4330; background: #2e2219; cursor: pointer; padding: 0; }
+.cs-shop { background: #1a130f; border-radius: 10px; padding: 0 14px; }
+.cs-shop summary { cursor: pointer; padding: 11px 0; font-weight: 700; }
+.cs-shop .row { margin-bottom: 12px; }
+.cs-shelf { max-height: 300px; overflow: auto; margin-bottom: 12px; padding-right: 6px; }
+.cs-feat { border-bottom: 1px solid #33261b; padding-bottom: 9px; }
+.cs-feat p { color: #cdbb9c; white-space: pre-line; }
+.cs-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sheet-modal .actions { align-items: center; }
+@media (max-width: 760px) {
+  .cs-cols, .cs-two { grid-template-columns: minmax(0, 1fr); }
+  .cs-right { order: -1; }
+  .cs-hp { flex: 1 1 100%; }
+  .cs .abilities { grid-template-columns: repeat(6, 1fr); gap: 5px; }
+  .cs .ab-roll i { display: none; }
+  .cs .ab-roll b { font-size: 18px; }
+  .cs-item { flex-wrap: wrap; }
+  .sheet-modal .actions .muted { display: none; }
+}

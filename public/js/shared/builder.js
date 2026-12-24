@@ -2,8 +2,10 @@
 // Descriptions are short summaries in our own words. Everything is plain data plus a few
 // functions that turn builder choices into a finished token and sheet, and level it up.
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, abilityMod, profForLevel } from './sheet.js';
-import { arcana, spellByName, spellCounts } from './spells.js';
+import { arcana, spellByName, spellCounts, spellsFor } from './spells.js';
 import { SUBCLASSES, defaultSubclass, findSubclass } from './subclasses.js';
+import { ARMOR, ITEMS, WEAPONS, gearStats } from './gear.js';
+import { cleanFeats, featSum, findFeat } from './feats.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const skillKey = (name) => SKILLS.find((s) => s.name.toLowerCase() === name.toLowerCase())?.key;
@@ -92,26 +94,6 @@ export function bgBonusOk(bg, bonus) {
   const vals = e.map(([, v]) => v).sort();
   return (vals.length === 2 && vals[0] === 1 && vals[1] === 2) || (vals.length === 3 && vals.every((v) => v === 1));
 }
-
-// ---------------------------------------------------------------- weapons and armor
-export const WEAPONS = {
-  club: { name: 'Club', dmg: '1d4' }, dagger: { name: 'Dagger', dmg: '1d4', finesse: true, thrown: 20 },
-  handaxe: { name: 'Handaxe', dmg: '1d6', thrown: 20 }, javelin: { name: 'Javelin', dmg: '1d6', thrown: 30 },
-  mace: { name: 'Mace', dmg: '1d6' }, quarterstaff: { name: 'Quarterstaff', dmg: '1d6' },
-  spear: { name: 'Spear', dmg: '1d6', thrown: 20 }, lightCrossbow: { name: 'Light crossbow', dmg: '1d8', range: 80 },
-  dart: { name: 'Dart', dmg: '1d4', finesse: true, range: 20 }, shortbow: { name: 'Shortbow', dmg: '1d6', range: 80 },
-  greataxe: { name: 'Greataxe', dmg: '1d12' }, greatsword: { name: 'Greatsword', dmg: '2d6' },
-  longsword: { name: 'Longsword', dmg: '1d8' }, rapier: { name: 'Rapier', dmg: '1d8', finesse: true },
-  scimitar: { name: 'Scimitar', dmg: '1d6', finesse: true }, shortsword: { name: 'Shortsword', dmg: '1d6', finesse: true },
-  warhammer: { name: 'Warhammer', dmg: '1d8' }, longbow: { name: 'Longbow', dmg: '1d8', range: 150 },
-};
-const ARMOR = {
-  none: { name: 'No armor', ac: 10, dex: true },
-  leather: { name: 'Leather armor', ac: 11, dex: true },
-  studded: { name: 'Studded leather', ac: 12, dex: true },
-  scale: { name: 'Scale mail', ac: 14, dex: 2 },
-  chain: { name: 'Chain mail', ac: 16, dex: false },
-};
 
 // ---------------------------------------------------------------- classes
 // caster: full | half | pact | none. Features: [level, name, what it does]
@@ -219,6 +201,36 @@ export function slotsFor(cls, level, rules = '2014') {
   return out;
 }
 
+// ---------------------------------------------------------------- more than one class
+/** The classes on a sheet or in a set of builder choices, first class first: [{key, lv, sub, cls}] */
+export function classParts(sheet) {
+  const list = sheet?.classes?.length > 1 ? sheet.classes : [{ key: sheet?.classKey, lv: sheet?.level || 1, sub: sheet?.subclassKey }];
+  return list.map((p) => ({ ...p, cls: CLASSES.find((c) => c.key === p.key) || CLASSES.find((c) => c.name === sheet?.cls) })).filter((p) => p.cls).map((p) => ({ ...p, key: p.cls.key }));
+}
+/** The scores the rules ask for before mixing a class with another. Any one group is enough. */
+export const MULTI_NEEDS = { artificer: [['int']], barbarian: [['str']], bard: [['cha']], cleric: [['wis']], druid: [['wis']], fighter: [['str'], ['dex']], monk: [['dex', 'wis']], paladin: [['str', 'cha']], ranger: [['dex', 'wis']], rogue: [['dex']], sorcerer: [['cha']], warlock: [['cha']], wizard: [['int']] };
+export const meetsNeeds = (key, scores) => MULTI_NEEDS[key].some((g) => g.every((k) => scores[k] >= 13));
+export const needsText = (key) => MULTI_NEEDS[key].map((g) => g.map((k) => ABILITIES.find((a) => a.key === k).name).join(' and ')).join(' or ');
+
+/** Spell slots for any mix of classes: casters add up on one table, warlock slots sit on top. */
+export function slotsForParts(parts, rules) {
+  const casters = parts.filter((p) => ['full', 'half', 'artificer'].includes(p.cls.caster));
+  const pact = parts.find((p) => p.cls.caster === 'pact');
+  let out = Array.from({ length: 9 }, () => ({ max: 0, used: 0 }));
+  if (casters.length === 1) out = slotsFor(casters[0].cls, casters[0].lv, rules);
+  else if (casters.length) {
+    const n = casters.reduce((t, p) => t + (p.cls.caster === 'full' ? p.lv : p.cls.caster === 'artificer' ? Math.ceil(p.lv / 2) : Math.floor(p.lv / 2)), 0);
+    if (n) FULL[Math.min(20, n) - 1].forEach((v, i) => (out[i].max = v));
+  }
+  if (pact) slotsFor(pact.cls, pact.lv, rules).forEach((sl, i) => (out[i].max = Math.min(9, out[i].max + sl.max)));
+  return out;
+}
+export const asiCount = (parts) => parts.reduce((n, p) => n + asiLevels(p.cls).filter((l) => l <= p.lv).length, 0);
+/** How many skills get double proficiency. */
+export const expertCount = (parts) => parts.reduce((n, p) => n + (p.key === 'rogue' ? (p.lv >= 6 ? 4 : 2) : p.key === 'bard' ? (p.lv >= 10 ? 4 : p.lv >= 3 ? 2 : 0) : 0), 0);
+const classLine = (parts) => (parts.length > 1 ? parts.map((p) => `${p.cls.name} ${p.lv}`).join(' / ') : parts[0].cls.name);
+const subNames = (parts) => parts.map((p) => findSubclass(p.key, p.sub)?.name).filter(Boolean).join(' / ');
+
 // ---------------------------------------------------------------- ability scores
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
 export const POINT_COST = { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 };
@@ -234,10 +246,10 @@ export function rollScores(rand = Math.random) {
 }
 
 /** Final scores after ancestry bonuses. choice.bonusPicks: abilities for "+1 to two of your choice". */
-// Ability Score Improvements from starting above level 1, two points each. Nothing goes past 20.
-export const boostPoints = (cls, level) => 2 * asiLevels(cls).filter((l) => l <= level).length;
+// Ability Score Improvements from starting above level 1, two points each, or a feat. Nothing goes past 20.
 function boosted(out, choice) {
-  for (const k of AB) out[k] = Math.min(20, out[k] + (choice.boosts?.[k] || 0));
+  const feats = cleanFeats(choice.feats);
+  for (const k of AB) out[k] = Math.min(20, out[k] + (choice.boosts?.[k] || 0) + feats.filter((f) => f.ab === k).length);
   return out;
 }
 export function finalScores(choice) {
@@ -261,144 +273,247 @@ export function classSkillOptions(cls) {
 }
 
 // ---------------------------------------------------------------- building the character
-function armorClass(cls, kit, scores, sub) {
-  const dex = abilityMod(scores.dex);
-  let ac;
-  if (kit.armor === 'none' && cls.unarmored) ac = 10 + dex + abilityMod(scores[cls.unarmored]);
-  else if (kit.armor === 'none' && sub?.key === 'draconic') ac = 13 + dex; // Draconic Resilience
-  else {
-    const a = ARMOR[kit.armor] || ARMOR.none;
-    ac = a.ac + (a.dex === true ? dex : a.dex ? Math.min(a.dex, dex) : 0);
+// what a ready-made kit puts in the pack: worn and wielded things as items, the rest as text
+const RENAMED = { 'wooden shield': 'shield', bolts: 'lightCrossbow' };
+function kitItems(kit) {
+  const items = [];
+  if (kit.armor && kit.armor !== 'none') items.push({ k: kit.armor, n: 1, on: true });
+  if (kit.shield) items.push({ k: 'shield', n: 1, on: true });
+  const words = { two: 2, three: 3, four: 4, five: 5, 10: 10 };
+  const rest = [];
+  const find = (name) => Object.keys(ITEMS).find((k) => ITEMS[k].name.toLowerCase() === name || `${ITEMS[k].name.toLowerCase()}s` === name);
+  for (const w of kit.weapons) items.push({ k: w, n: 1, on: true });
+  for (const raw of (kit.gear || '').split(/,\s*/)) {
+    const t = raw.trim().toLowerCase();
+    if (!t) continue;
+    const [, num, body] = /^(?:(two|three|four|five|10)\s+)?(.*?)$/.exec(t.replace(/ and \d+ (arrows|bolts)$/, ''));
+    const k = RENAMED[body] || find(body) || find(body.replace(/^leather$/, 'leather armor')) || (body.startsWith('chain mail') ? 'chain' : null);
+    const n = words[num] || 1;
+    const have = items.find((i) => i.k === k);
+    if (have) have.n = Math.max(have.n, n);
+    else if (k) items.push({ k, n });
+    else rest.push(raw.trim());
+    if (/arrows$/.test(t) && /bow/.test(t)) items.push({ k: 'arrows-20', n: 1 });
+    if (/bolts$/.test(t)) items.push({ k: 'crossbow-bolts-20', n: 1 });
   }
-  if (kit.shield) ac += 2;
-  if (kit.fightingStyle === 'Defense' && kit.armor !== 'none') ac += 1;
-  return ac;
+  return { items, rest };
+}
+/** Average starting gold when you buy your own gear instead. */
+export const START_GOLD = { artificer: 125, barbarian: 50, bard: 125, cleric: 125, druid: 50, fighter: 125, monk: 13, paladin: 125, ranger: 125, rogue: 100, sorcerer: 75, warlock: 100, wizard: 100 };
+/** Bought things, with the best of it put on: one suit of armor, a shield if there's a hand free, and up to four weapons. */
+export function shopItems(cart, choice, parts) {
+  const items = Object.entries(cart || {}).filter(([k, n]) => ITEMS[k] && n > 0).map(([k, n]) => ({ k, n }));
+  const base = { abilities: finalScores(choice), level: 1, feats: cleanFeats(choice.feats), style: choice.style };
+  const ac = (i) => gearStats({ ...base, items: [{ ...i, on: true }] }, parts);
+  const suits = items.filter((i) => ITEMS[i.k].armor && !ac(i).notes.some((n) => n.startsWith('Not trained'))).sort((a, b) => ac(b).ac - ac(a).ac);
+  if (suits[0] && ac(suits[0]).ac > gearStats({ ...base, items: [] }, parts).ac) suits[0].on = true;
+  items.filter((i) => ITEMS[i.k].weapon).slice(0, 4).forEach((i) => (i.on = true));
+  const shield = items.find((i) => ITEMS[i.k].shield);
+  if (shield && !ac(shield).notes.length && !items.some((i) => i.on && WEAPONS[i.k]?.two && !WEAPONS[i.k].range)) shield.on = true;
+  return items;
 }
 
-function weaponAttack(key, scores, prof, kit, level, cls) {
-  const w = WEAPONS[key];
-  const str = abilityMod(scores.str);
-  const dex = abilityMod(scores.dex);
-  const ranged = !!w.range;
-  const monkWeapon = cls.key === 'monk' && (key === 'shortsword' || key === 'dart' || key === 'quarterstaff');
-  const m = ranged ? dex : w.finesse || monkWeapon ? Math.max(str, dex) : str;
-  const archery = kit.fightingStyle === 'Archery' && ranged ? 2 : 0;
-  const count = cls.features.some(([lv, n]) => n === 'Extra Attack' && lv <= level) ? (cls.key === 'fighter' ? (level >= 20 ? 4 : level >= 11 ? 3 : 2) : 2) : 1;
-  const dmg = m ? `${w.dmg}${m > 0 ? '+' : ''}${m}` : w.dmg;
-  const out = { name: w.name, bonus: m + prof + archery, damage: dmg, range: Math.max(1, Math.round((w.range || w.thrown || 5) / 5)) };
-  if (w.thrown) out.range = 1; // thrown weapons: the melee use is the common one
-  if (count > 1) out.count = count;
-  return out;
+/** Every attack a sheet gives: a cantrip, equipped weapons, and healing. */
+export function attacksFor(sheet) {
+  const parts = classParts(sheet);
+  const prof = profForLevel(sheet.level);
+  const attacks = gearStats(sheet, parts).attacks;
+  const casters = parts.filter((p) => p.cls.spellAbility);
+  const c = (sheet.spellList || []).find((n) => CANTRIP_ATTACKS[n]);
+  if (c && (casters.length || sheet.spellAbility)) {
+    const sm = abilityMod(sheet.abilities[abilityFor(sheet, spellByName(c))]);
+    attacks.unshift({ name: c, bonus: sm + prof, damage: `${cantripDice(sheet.level)}${CANTRIP_ATTACKS[c].die}`, range: Math.round(CANTRIP_ATTACKS[c].range / 5) });
+  }
+  const healer = casters.find((p) => p.cls.heal);
+  const slots = sheet.slots?.[0]?.max;
+  if (healer && slots) {
+    const { heal } = healer.cls;
+    const sm = Math.max(0, abilityMod(sheet.abilities[healer.cls.spellAbility]));
+    attacks.push({ name: heal, bonus: 0, damage: `1d${heal === 'Healing Word' ? 4 : 8}+${sm + (healer.sub === 'life' ? 3 : 0)}`, range: heal === 'Healing Word' ? 12 : 1, kind: 'heal', uses: slots, maxUses: slots });
+  }
+  return attacks.slice(0, 6);
+}
+/** Which ability a spell is cast with: the class that knows it, or the sheet's own setting. */
+export function abilityFor(sheet, spell) {
+  const casters = classParts(sheet).filter((p) => p.cls.spellAbility);
+  if (casters.length < 2) return sheet.spellAbility || casters[0]?.cls.spellAbility || 'int';
+  const main = casters.find((p) => p.cls.spellAbility === sheet.spellAbility) || casters[0];
+  const knows = (p) => spellsFor(p.key).includes(spell);
+  return (knows(main) ? main : casters.find(knows) || main).cls.spellAbility;
 }
 
 const cantripDice = (level) => (level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1);
-
-/** Everything a token needs, from the builder's choices. */
 const featureLine = ([lv, n, d, from = '']) => `${n} (level ${lv}${from})${d ? `: ${d}` : ''}`;
 
+/** The classes in a set of builder choices, capped at 20 levels in all. */
+export function choiceParts(choice) {
+  const rules = choice.rules === '2024' ? '2024' : '2014';
+  let left = 20;
+  return [{ cls: choice.cls, level: choice.level, subclass: choice.subclass }, ...(choice.extra || [])].map((p) => {
+    const cls = CLASSES.find((c) => c.key === p.cls);
+    const lv = Math.max(1, Math.min(left, Number(p.level) || 1));
+    if (!cls || left < 1) return null;
+    left -= lv;
+    const sub = lv >= subclassLevel(cls, rules) ? findSubclass(cls.key, p.subclass) || defaultSubclass(cls.key) : null;
+    return { key: cls.key, lv, cls, ...(sub ? { sub: sub.key } : {}), skill: p.skill, cantrips: p.cantripPicks, spells: p.spellPicks };
+  }).filter(Boolean);
+}
+
+// hit points: the first class's whole die at level 1, then each class's average
+function hitPoints(parts, con, perLevel) {
+  const level = parts.reduce((n, p) => n + p.lv, 0);
+  const extra = perLevel * level + parts.reduce((n, p) => n + (p.sub === 'draconic' ? p.lv : 0), 0);
+  return Math.max(1, parts[0].cls.hitDie + con + parts.reduce((n, p, i) => n + (p.lv - (i ? 0 : 1)) * Math.max(1, p.cls.hitDie / 2 + 1 + con), 0) + extra);
+}
+const speedFor = (parts, base, feats) => {
+  const at = (key) => parts.find((p) => p.key === key)?.lv || 0;
+  return base + (at('barbarian') >= 5 ? 10 : 0) + (at('monk') >= 2 ? 10 + Math.floor((at('monk') - 2) / 4) * 5 : 0) + featSum(feats, 'speed');
+};
+const classFeatures = (p, rules, many) => {
+  const sub = findSubclass(p.key, p.sub);
+  return [...p.cls.features.map((f) => [...f, many ? ` ${p.cls.name}` : '']), ...subclassFeatures(p.cls, sub, rules).map((f) => [...f, ` · ${sub.name}`])];
+};
+const featLine = (f) => {
+  const d = findFeat(f.key);
+  return `Feat, ${d.name}${f.ab ? ` (+1 ${f.ab.toUpperCase()})` : ''}: ${d.text}`;
+};
+
 export function buildCharacter(choice) {
-  const cls = CLASSES.find((c) => c.key === choice.cls);
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
   const rules = choice.rules === '2024' || anc?.rules === '2024' ? '2024' : '2014';
-  const bg = BACKGROUNDS.find((b) => b.key === choice.background) || BACKGROUNDS[rules === '2024' ? 2 : 1];
+  const parts = choiceParts({ ...choice, rules });
+  const cls = parts[0]?.key === choice.cls ? parts[0].cls : null;
+  const bg = BACKGROUNDS.find((b) => b.key === choice.background) || BACKGROUNDS.find((b) => b.key === (rules === '2024' ? 'acolyte-2024' : 'custom'));
   if (!cls || !anc) throw new Error('Pick an ancestry and a class.');
-  const level = Math.max(1, Math.min(20, Number(choice.level) || 1));
+  const many = parts.length > 1;
+  const level = parts.reduce((n, p) => n + p.lv, 0);
   const kit = cls.kits[choice.kit || 0] || cls.kits[0];
+  const feats = cleanFeats(choice.feats);
   const scores = finalScores(choice);
   const prof = profForLevel(level);
   const con = abilityMod(scores.con);
-  // once the class is high enough, a subclass: the one picked, or the free-rules one
-  const sub = level >= subclassLevel(cls, rules) ? findSubclass(cls.key, choice.subclass) || defaultSubclass(cls.key) : null;
-  const scales = sub?.key === 'draconic' ? 1 : 0; // Draconic Resilience: one more hit point a level
+  const casters = parts.filter((p) => p.cls.spellAbility);
 
   const sheet = blankSheet();
-  sheet.cls = cls.name;
-  if (sub) Object.assign(sheet, { subclassKey: sub.key, subclass: sub.name });
-  sheet.race = anc.name;
-  sheet.level = level;
-  sheet.abilities = scores;
-  sheet.saves = [...cls.saves];
-  for (const k of [...(anc.skills || []), ...(bg.skills || []), ...(choice.skills || []), ...(choice.extraSkills || [])]) if (ALL_SKILLS.includes(k)) sheet.skills[k] = 1;
-  for (const k of (choice.expertise || []).slice(0, cls.expertise || (cls.key === 'bard' && level >= 3 ? 2 : 0))) if (sheet.skills[k]) sheet.skills[k] = 2;
-  sheet.spellAbility = cls.spellAbility || '';
-  sheet.slots = slotsFor(cls, level, rules);
-  sheet.rules = rules;
-  const feats2024 = rules === '2024' ? [bg.feat, anc.key === 'human-2024' && 'Skilled'].filter(Boolean) : [];
+  sheet.cls = classLine(parts);
   sheet.classKey = cls.key;
   sheet.ancestryKey = anc.key;
+  sheet.kit = choice.kit || 0;
+  if (many) sheet.classes = parts.map(({ key, lv, sub }) => ({ key, lv, ...(sub ? { sub } : {}) }));
+  if (parts[0].sub) sheet.subclassKey = parts[0].sub;
+  if (subNames(parts)) sheet.subclass = subNames(parts);
+  sheet.race = anc.name;
+  sheet.level = level;
+  sheet.rules = rules;
+  sheet.feats = feats;
+  sheet.abilities = scores;
+  sheet.saves = [...new Set([...cls.saves, ...feats.filter((f) => findFeat(f.key).save).map((f) => f.ab)])];
+  for (const k of [...(anc.skills || []), ...(bg.skills || []), ...(choice.skills || []), ...(choice.extraSkills || []), ...parts.slice(1).map((p) => p.skill)]) if (ALL_SKILLS.includes(k)) sheet.skills[k] = 1;
+  for (const k of (choice.expertise || []).slice(0, expertCount(parts))) if (sheet.skills[k]) sheet.skills[k] = 2;
+  // the class with the most casting levels sets the sheet's main spell numbers
+  sheet.spellAbility = [...casters].sort((a, b) => b.lv - a.lv)[0]?.cls.spellAbility || '';
+  sheet.slots = slotsForParts(parts, rules);
+  const feats2024 = rules === '2024' ? [bg.feat, anc.key === 'human-2024' && 'Skilled'].filter(Boolean) : [];
 
-  const perLevel = cls.hitDie / 2 + 1 + con + (anc.hpPerLevel || 0) + scales;
-  const maxHp = Math.max(1, cls.hitDie + con + (anc.hpPerLevel || 0) + scales + (level - 1) * Math.max(1, perLevel));
-
-  const attacks = kit.weapons.map((w) => weaponAttack(w, scores, prof, kit, level, cls));
-  if (cls.spellAbility) {
-    const sm = abilityMod(scores[cls.spellAbility]);
-    const c = (Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || []).find((n) => CANTRIP_ATTACKS[n]);
-    if (c) attacks.unshift({ name: c, bonus: sm + prof, damage: `${cantripDice(level)}${CANTRIP_ATTACKS[c].die}${c === 'Eldritch Blast' ? '' : ''}`, range: Math.round(CANTRIP_ATTACKS[c].range / 5) });
-    const firstSlots = sheet.slots[0].max;
-    if (cls.heal && firstSlots) attacks.push({ name: cls.heal, bonus: 0, damage: `1d${cls.heal === 'Healing Word' ? 4 : 8}+${Math.max(0, sm) + (sub?.key === 'life' ? 3 : 0)}`, range: cls.heal === 'Healing Word' ? 12 : 1, kind: 'heal', uses: firstSlots, maxUses: firstSlots });
-  }
-
-  const feats = [
-    ...cls.features.map((f) => [...f, '']), ...subclassFeatures(cls, sub, rules).map((f) => [...f, ` · ${sub.name}`]),
-  ].filter(([lv]) => lv <= level).sort((a, b) => a[0] - b[0]).map(featureLine);
+  // features, each once: a second class doesn't repeat Extra Attack
+  const seen = new Set();
+  const lines = parts.flatMap((p) => classFeatures(p, rules, many).filter(([lv]) => lv <= p.lv).sort((a, b) => a[0] - b[0])).filter(([, n]) => !['Extra Attack', 'Unarmored Defense'].includes(n) || (!seen.has(n) && seen.add(n))).map(featureLine);
   if (rules === '2024') {
-    for (const f of feats2024) feats.unshift(`Origin feat, ${f}: ${ORIGIN_FEATS[f]}`);
-    if (MARTIAL.includes(cls.key)) feats.push('Weapon Mastery (2024): use the mastery property (cleave, graze, nick, push, sap, slow, topple or vex) of a few weapons you know.');
+    for (const f of feats2024) lines.unshift(`Origin feat, ${f}: ${ORIGIN_FEATS[f]}`);
+    if (parts.some((p) => MARTIAL.includes(p.key))) lines.push('Weapon Mastery (2024): use the mastery property (cleave, graze, nick, push, sap, slow, topple or vex) of a few weapons you know.');
   }
-  if (kit.fightingStyle) feats.unshift(`Fighting Style: ${kit.fightingStyle}.`);
-  const asi = asiLevels(cls).filter((l) => l <= level).length;
-  sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats, ...(asi ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 8000);
-  if (cls.spellAbility) {
-    const cantrips = Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || [];
-    const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' && rules !== '2024' ? [] : cls.spells || [];
-    sheet.spellList = [...cantrips, ...[...spells].sort((a, b) => (spellByName(a)?.level || 0) - (spellByName(b)?.level || 0))];
+  const style = choice.style || (choice.shop ? '' : kit.fightingStyle) || '';
+  if (style) {
+    sheet.style = style;
+    lines.unshift(`Fighting Style: ${style}.`);
   }
-  // 2024 origin feats
+  const asi = asiCount(parts) - feats.length;
+  sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats.map(featLine), ...lines, ...(asi > 0 ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 8000);
+
+  // spells: each class picks its own
+  casters.forEach((p, i) => {
+    const mine = p === parts[0] ? { cantrips: choice.cantrips, spells: choice.spellPicks } : p;
+    const cantrips = Array.isArray(mine.cantrips) ? mine.cantrips : p.cls.cantrips || [];
+    const spells = Array.isArray(mine.spells) ? mine.spells : p.lv < 2 && p.cls.caster === 'half' && rules !== '2024' ? [] : p.cls.spells || [];
+    sheet.spellList.push(...cantrips, ...spells);
+  });
   if (rules === '2024') {
     const mi = INITIATE[bg.feat];
     if (mi) {
-      sheet.spellList = [...new Set([...sheet.spellList, ...mi.spells])];
+      sheet.spellList.push(...mi.spells);
       if (!sheet.spellAbility) sheet.spellAbility = mi.ability;
     }
   }
-  sheet.inventory = `${kit.gear}. ${bg.gear}.`;
+  const at = (n) => spellByName(n)?.level || 0;
+  sheet.spellList = [...new Set(sheet.spellList)].map((n, i) => [n, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map(([n]) => n);
+
+  // gear: a ready-made kit, or whatever was bought. The background's coins go in the purse
+  const bgGold = Number(/(\d+) gp/.exec(bg.gear)?.[1]) || 0;
+  const bgThings = bg.gear.replace(/,?\s*\d+ gp$/, '');
+  const got = choice.shop ? { items: shopItems(choice.cart, choice, parts), rest: [] } : kitItems(kit);
+  sheet.items = got.items;
+  sheet.inventory = [...got.rest, bgThings].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
+  const spent = choice.shop ? Object.entries(choice.cart || {}).reduce((n, [k, q]) => n + (ITEMS[k]?.cost || 0) * q, 0) : 0;
+  const cp = Math.max(0, Math.round(((choice.shop ? (choice.gold ?? START_GOLD[cls.key]) - spent : 0) + bgGold) * 100));
+  Object.assign(sheet.coins, { gp: Math.floor(cp / 100), sp: Math.floor((cp % 100) / 10), cp: cp % 10 });
   sheet.notes = choice.notes || '';
   sheet.bio = choice.bio;
 
+  const maxHp = hitPoints(parts, con, (anc.hpPerLevel || 0) + featSum(feats, 'hp'));
   return {
     name: (choice.name || '').trim().slice(0, 40) || `${anc.name} ${cls.name}`,
     kind: 'pc',
-    ac: armorClass(cls, kit, scores, sub),
+    ac: gearStats(sheet, parts).ac,
     hp: maxHp,
     maxHp,
-    speed: anc.speed + (cls.key === 'barbarian' && level >= 5 ? 10 : 0) + (cls.key === 'monk' && level >= 2 ? 10 + Math.floor((level - 2) / 4) * 5 : 0),
-    initMod: abilityMod(scores.dex) + (feats2024.includes('Alert') ? prof : 0),
+    speed: speedFor(parts, anc.speed, feats),
+    initMod: abilityMod(scores.dex) + (feats2024.includes('Alert') ? prof : 0) + featSum(feats, 'init'),
     sight: anc.darkvision || 30,
-    attacks: attacks.slice(0, 6),
-    sheet: { ...cleanSheet(sheet), classKey: cls.key, ancestryKey: anc.key, kit: choice.kit || 0 },
+    attacks: attacksFor(sheet),
+    sheet: cleanSheet(sheet),
   };
 }
 
-/**
- * Level a built character up by one. asi: { str: 2 } or { dex: 1, con: 1 } at levels 4, 8, 12, 16, 19.
- * Returns the token patch and a list of what changed, in plain words.
- */
-export function levelUp(token, asi = {}, subclass = '') {
+/** What can be chosen when this character goes up a level in a class (their first one if left out). */
+export function nextLevel(token, classKey) {
   const sheet = token.sheet || {};
-  const cls = CLASSES.find((c) => c.key === sheet.classKey) || CLASSES.find((c) => c.name === sheet.cls);
-  if (!cls) throw new Error('Level up needs a class Emberhold knows. Set the class on the sheet first.');
+  const parts = classParts(sheet);
+  if (!parts.length) throw new Error('Level up needs a class Emberhold knows. Set the class on the sheet first.');
+  if ((sheet.level || 1) >= 20) throw new Error('Already at level 20.');
+  const key = classKey || parts[0].key;
+  const old = parts.find((p) => p.key === key);
+  const cls = CLASSES.find((c) => c.key === key);
+  if (!cls || (!old && parts.length >= 3)) throw new Error('That’s as many classes as Emberhold can track: three.');
+  const lv = (old?.lv || 0) + 1;
+  return { cls, lv, isNew: !old, asi: asiLevels(cls).includes(lv), subclass: !old?.sub && lv >= subclassLevel(cls, sheet.rules), parts };
+}
+
+/**
+ * One level up. asi: { str: 2 } or { str: 1, con: 1 }. pick: { cls, feat: {key, ab} } to grow another class or take a feat.
+ * Returns { patch, changes, level }.
+ */
+export function levelUp(token, asi = {}, subclass = '', pick = {}) {
+  const sheet = token.sheet || {};
+  const next = nextLevel(token, pick.cls);
+  const { cls, lv } = next;
+  const rules = sheet.rules === '2024' ? '2024' : '2014';
   const anc = ANCESTRIES.find((a) => a.key === sheet.ancestryKey || a.name === sheet.race);
-  const level = Math.min(20, (sheet.level || 1) + 1);
-  if (level === sheet.level) throw new Error('Already at level 20.');
+  const level = (sheet.level || 1) + 1;
   const changes = [];
   const scores = { ...sheet.abilities };
-  const rules = sheet.rules === '2024' ? '2024' : '2014';
-  const subLv = subclassLevel(cls, rules);
-  const newSub = !sheet.subclassKey && level >= subLv ? findSubclass(cls.key, subclass) || defaultSubclass(cls.key) : null;
-  // characters made before subclasses could be chosen had the free-rules one
-  const sub = newSub || findSubclass(cls.key, sheet.subclassKey);
-  if (asiLevels(cls).includes(level)) {
+  const feats = [...(sheet.feats || [])];
+  const saves = [...(sheet.saves || [])];
+  let feat = null;
+  if (next.asi && pick.feat) {
+    [feat] = cleanFeats([pick.feat]);
+    if (!feat || feats.some((f) => f.key === feat.key)) throw new Error('Pick a feat you don’t have yet.');
+    feats.push(feat);
+    if (feat.ab) {
+      scores[feat.ab] = Math.min(20, scores[feat.ab] + 1);
+      if (findFeat(feat.key).save && !saves.includes(feat.ab)) saves.push(feat.ab);
+    }
+    changes.push(`Feat: ${findFeat(feat.key).name}`);
+  } else if (next.asi) {
     const total = Object.values(asi).reduce((a, b) => a + b, 0);
     if (total !== 2) throw new Error('Pick +2 to one ability or +1 to two.');
     for (const [k, v] of Object.entries(asi)) {
@@ -406,53 +521,78 @@ export function levelUp(token, asi = {}, subclass = '') {
       changes.push(`${k.toUpperCase()} +${v}`);
     }
   }
-  const con = abilityMod(scores.con);
+  // characters made before subclasses could be chosen had the free-rules one
+  const newSub = next.subclass ? findSubclass(cls.key, subclass) || defaultSubclass(cls.key) : null;
+  const before = next.parts;
+  const parts = next.isNew ? [...before, { key: cls.key, cls, lv: 1, ...(newSub ? { sub: newSub.key } : {}) }]
+    : before.map((p) => (p.key === cls.key ? { ...p, lv, ...(newSub ? { sub: newSub.key } : {}) } : p));
+  const many = parts.length > 1;
   const oldCon = abilityMod(sheet.abilities.con);
-  // fixed hit points per level, plus any Constitution increase backdated
-  const gain = Math.max(1, cls.hitDie / 2 + 1 + con) + (anc?.hpPerLevel || 0) + (sub?.key === 'draconic' ? 1 : 0) + (con - oldCon) * (level - 1);
+  const con = abilityMod(scores.con);
+  // hit points: the difference the rules make, so a hand-edited total keeps its extras
+  const each = (list) => (anc?.hpPerLevel || 0) + featSum(list, 'hp');
+  const gain = Math.max(1, hitPoints(parts, con, each(feats)) - hitPoints(before, oldCon, each(sheet.feats)));
   changes.push(`+${gain} max hit points`);
   if (profForLevel(level) > profForLevel(level - 1)) changes.push(`Proficiency bonus is now +${profForLevel(level)}`);
-  const newFeatures = [
-    ...cls.features.filter(([lv]) => lv === level),
-    ...subclassFeatures(cls, sub, rules).filter(([lv]) => lv === level || (newSub && lv < level)).map((f) => [...f, ` · ${sub.name}`]),
-  ];
+  const have = String(sheet.features || '');
+  const grown = parts.find((p) => p.key === cls.key);
+  const newFeatures = classFeatures(grown, rules, many).filter(([l, n, , from]) => (l === lv || (newSub && l < lv && from.includes('·'))) && !(next.isNew && ['Extra Attack', 'Unarmored Defense'].includes(n) && have.includes(n)));
+  if (next.isNew) changes.push(`New class: ${cls.name}`);
   for (const [, n] of newFeatures) changes.push(`New: ${n}`);
   if (newSub) changes.push(`Subclass: ${newSub.name}`);
-  const slots = slotsFor(cls, level, rules);
+  const slots = slotsForParts(parts, rules);
   if (JSON.stringify(slots.map((s) => s.max)) !== JSON.stringify((sheet.slots || []).map((s) => s.max))) changes.push('More spell slots');
   if (cls.spellAbility) {
     const m = abilityMod(scores[cls.spellAbility]);
-    const was = spellCounts(cls.key, level - 1, m);
-    const now = spellCounts(cls.key, level, m);
-    if (now.cantrips > was.cantrips) changes.push(`Learn ${now.cantrips - was.cantrips} more cantrip${now.cantrips - was.cantrips > 1 ? 's' : ''}`);
-    if (now.spells > was.spells && now.how === 'known') changes.push(`Learn ${now.spells - was.spells} more spell${now.spells - was.spells > 1 ? 's' : ''}`);
+    const was = next.isNew ? { cantrips: 0, spells: 0 } : spellCounts(cls.key, lv - 1, m);
+    const now = spellCounts(cls.key, lv, m);
+    if (now.cantrips > was.cantrips) changes.push(`Learn ${now.cantrips - was.cantrips} more ${many ? `${cls.name.toLowerCase()} ` : ''}cantrip${now.cantrips - was.cantrips > 1 ? 's' : ''}`);
+    if (now.spells > was.spells && (now.how === 'known' || next.isNew)) changes.push(`Learn ${now.spells - was.spells} more ${many ? `${cls.name.toLowerCase()} ` : ''}spell${now.spells - was.spells > 1 ? 's' : ''}`);
   }
 
-  // rebuild attacks with the new numbers, keeping any the player added by hand
-  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: rules === '2024' ? 'soldier-2024' : 'custom', rules, level, subclass: sub?.key, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
-  const known = new Set(rebuilt.attacks.map((a) => a.name));
-  const attacks = [...rebuilt.attacks, ...(token.attacks || []).filter((a) => !known.has(a.name))].slice(0, 6);
-
-  const added = newFeatures.map(featureLine).join('\n');
-  const next = {
-    ...sheet,
-    level,
-    ...(sub ? { subclassKey: sub.key, subclass: sub.name } : {}),
-    abilities: scores,
+  const added = [...(feat ? [featLine(feat)] : []), ...newFeatures.map(featureLine)].join('\n');
+  const casters = parts.filter((p) => p.cls.spellAbility).sort((a, b) => b.lv - a.lv);
+  // sheets from before gear was tracked get their kit's things now
+  const items = sheet.items || (cls && sheet.kit !== undefined ? kitItems(before[0].cls.kits[sheet.kit] || before[0].cls.kits[0]).items : []);
+  const style = sheet.style || (sheet.items ? '' : before[0].cls.kits[sheet.kit || 0]?.fightingStyle) || '';
+  const grownSheet = {
+    ...sheet, level, abilities: scores, feats, saves, items, style,
+    cls: classLine(parts), classKey: parts[0].key, ancestryKey: anc?.key || '', kit: sheet.kit || 0,
+    subclassKey: parts[0].sub || '', subclass: subNames(parts),
+    ...(many ? { classes: parts.map(({ key, lv: l, sub }) => ({ key, lv: l, ...(sub ? { sub } : {}) })) } : {}),
+    spellAbility: sheet.spellAbility || casters[0]?.cls.spellAbility || '',
     slots: slots.map((s, i) => ({ max: s.max, used: Math.min(sheet.slots?.[i]?.used || 0, s.max) })),
-    features: `${sheet.features || ''}${added ? `\n${added}` : ''}`.slice(0, 8000),
+    features: `${have}${added ? `\n${added}` : ''}`.slice(0, 8000),
   };
+  // new numbers for the attacks the rules give, keeping any the player added by hand
+  const oldSheet = { ...sheet, items, style, classKey: before[0].key };
+  const gone = new Set(attacksFor(oldSheet).map((a) => a.name));
+  const fresh = attacksFor(grownSheet);
+  const names = new Set(fresh.map((a) => a.name));
+  const patch = {
+    maxHp: (token.maxHp || 0) + gain,
+    hp: (token.hp || 0) + gain,
+    attacks: [...fresh, ...(token.attacks || []).filter((a) => !names.has(a.name) && !gone.has(a.name))].slice(0, 6),
+    speed: (token.speed ?? 30) + speedFor(parts, 0, feats) - speedFor(before, 0, sheet.feats),
+    ac: (token.ac ?? 10) + gearStats(grownSheet, parts).ac - gearStats(oldSheet, before).ac,
+    initMod: (token.initMod ?? abilityMod(sheet.abilities.dex)) - abilityMod(sheet.abilities.dex) + abilityMod(scores.dex) + (feat ? findFeat(feat.key).init || 0 : 0),
+    sheet: cleanSheet(grownSheet),
+  };
+  return { patch, changes, level };
+}
+
+/** After changing what's worn or wielded, or anything else on the sheet (changes): the armor class and attacks that follow. Hand-made changes to either are kept. */
+export function reequip(token, items, changes = {}) {
+  const before = { ...token.sheet };
+  const after = { ...before, ...changes, items };
+  const parts = classParts(before);
+  const gone = new Set(attacksFor(before).map((a) => a.name));
+  const fresh = attacksFor(after).map((a) => ({ ...a, ...((token.attacks || []).find((x) => x.name === a.name && x.uses !== undefined) || {}) }));
+  const names = new Set(fresh.map((a) => a.name));
   return {
-    patch: {
-      maxHp: (token.maxHp || 0) + gain,
-      hp: (token.hp || 0) + gain,
-      attacks,
-      speed: rebuilt.speed,
-      ...(cls.unarmored || (newSub?.key === 'draconic' && !sheet.kit) ? { ac: rebuilt.ac } : {}),
-      initMod: (token.initMod ?? abilityMod(sheet.abilities.dex)) - abilityMod(sheet.abilities.dex) + abilityMod(scores.dex),
-      sheet: { ...cleanSheet(next), classKey: cls.key, ancestryKey: anc?.key || '', kit: sheet.kit || 0 },
-    },
-    changes,
-    level,
+    ac: Math.max(0, (token.ac ?? 10) + gearStats(after, parts).ac - gearStats(before, parts).ac),
+    attacks: [...fresh, ...(token.attacks || []).filter((a) => !names.has(a.name) && !gone.has(a.name))].slice(0, 6),
+    initMod: (token.initMod || 0) + abilityMod(after.abilities.dex) - abilityMod(before.abilities.dex),
+    sheet: cleanSheet(after),
   };
 }

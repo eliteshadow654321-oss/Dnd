@@ -1,5 +1,6 @@
 // Character sheets: abilities, saves, skills, spell slots and notes, with the
 // math done for you. Shared so the server can validate what it stores.
+import { cleanFeats, featSum } from './feats.js';
 export const ABILITIES = [
   { key: 'str', name: 'Strength' },
   { key: 'dex', name: 'Dexterity' },
@@ -49,7 +50,7 @@ const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 export function cleanSheet(s) {
   if (!s || typeof s !== 'object') return null;
   const out = blankSheet();
-  out.cls = text(s.cls, 40).trim();
+  out.cls = text(s.cls, 60).trim();
   out.race = text(s.race, 30).trim();
   out.level = int(s.level, 1, 20, 1);
   for (const k of AB_KEYS) out.abilities[k] = int(s.abilities?.[k], 1, 30, 10);
@@ -81,10 +82,23 @@ export function cleanSheet(s) {
   // set by the character builder, so level-up knows the class and ancestry
   if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
   if (typeof s.subclassKey === 'string' && /^[a-z-]{1,30}$/.test(s.subclassKey)) out.subclassKey = s.subclassKey;
-  if (text(s.subclass, 50).trim()) out.subclass = text(s.subclass, 50).trim();
+  if (text(s.subclass, 90).trim()) out.subclass = text(s.subclass, 90).trim();
   if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
   if (Number.isInteger(s.kit) && s.kit >= 0 && s.kit < 6) out.kit = s.kit;
   if (s.rules === '2024') out.rules = '2024';
+  // more than one class: each with its own level and subclass, first class first
+  if (Array.isArray(s.classes) && s.classes.length > 1) {
+    out.classes = s.classes.slice(0, 3).filter((c) => /^[a-z-]{1,30}$/.test(c?.key || '')).map((c) => ({ key: c.key, lv: int(c.lv, 1, 20, 1), ...(/^[a-z-]{1,30}$/.test(c.sub || '') ? { sub: c.sub } : {}) }));
+  }
+  const feats = cleanFeats(s.feats);
+  if (feats.length) out.feats = feats;
+  if (typeof s.style === 'string' && s.style.length < 40 && s.style) out.style = s.style;
+  // what they carry. Known things by key, anything else by name
+  if (Array.isArray(s.items)) {
+    out.items = s.items.filter((i) => i && (/^[A-Za-z0-9-]{1,40}$/.test(i.k || '') || text(i.name, 60).trim())).slice(0, 80).map((i) => ({
+      ...(/^[A-Za-z0-9-]{1,40}$/.test(i.k || '') ? { k: i.k } : { name: text(i.name, 60).trim() }), n: int(i.n, 1, 999, 1), ...(i.on ? { on: true } : {}), ...(int(i.plus, 0, 3, 0) ? { plus: int(i.plus, 0, 3, 0) } : {}),
+    }));
+  }
   return out;
 }
 
@@ -97,7 +111,7 @@ export function derive(sheet) {
   const spellMod = sheet.spellAbility ? mods[sheet.spellAbility] : null;
   return {
     prof, mods, saves, skills,
-    passivePerception: 10 + skills.perception,
+    passivePerception: 10 + skills.perception + featSum(sheet.feats, 'passive'),
     spellDC: spellMod === null ? null : 8 + prof + spellMod,
     spellAttack: spellMod === null ? null : prof + spellMod,
   };

@@ -243,3 +243,30 @@ html:has(body.page) { height: auto; min-height: 100%; }
 .bx-basics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 8px; }
 .bx-pic .row > .btn { flex: none; }
 @media (max-width: 640px) { .bx-ideas { grid-template-columns: 1fr; } .bx-pic .row { flex-wrap: wrap; } }
+
+.bx-extra { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: #1e1611; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.bx-extra .emblem { width: 38px; height: 38px; }
+.bx-extra > b { font: 700 17px var(--display); flex: 1; min-width: 90px; }
+.bx-extra label { display: flex; align-items: center; gap: 8px; }
+.bx-extra input { width: 64px; }
+.bx-extra select { width: auto; max-width: 210px; }
+#cb-addclass { max-width: 420px; }
+.bx-feat { display: flex; align-items: center; gap: 12px; background: #15100c; border-radius: 8px; padding: 9px 12px; }
+.bx-feat > div { flex: 1; }
+.bx-feat span { color: #cdbb9c; }
+.bx-feat label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.bx-feat select { width: auto; }
+.bx-purse { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.bx-purse label { display: flex; align-items: center; gap: 8px; }
+.bx-purse input { width: 100px; }
+.bx-purse b { font-size: 17px; }
+.bx-purse .btn { margin-left: auto; }
+.bx-cart { display: flex; flex-wrap: wrap; gap: 6px; }
+.bx-cart > span { background: #33261b; border-radius: 7px; padding: 5px 4px 5px 11px; }
+.bx-cart button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 17px; padding: 0 6px; }
+.bx-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 0 26px; }
+.bx-shop > div { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #33261b; }
+.bx-shop small { display: block; color: #cdbb9c; font-size: 13px; }
+.bx-shop .dim b, .bx-shop .dim small { color: var(--muted); }
+.bx-tools input[type=search] { flex: 1; min-width: 160px; }
+.bx-tools .seg { flex-wrap: wrap; }
