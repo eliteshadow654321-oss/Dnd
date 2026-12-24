@@ -2,7 +2,7 @@
 import { store, emit, on, currentScene, canControl, pickedTokens } from './store.js';
 import { send, request } from './net.js';
 import { terrainTile, terrainColor, wallTexture, PROP_ART, cellHash } from './textures.js';
-import { autoWall, wallAround, idx, inBounds, WALL, PAPER } from './shared/map.js';
+import { autoWall, wallAround, idx, inBounds, WALL, PAPER, WALL_KIND, kindForGround, layerOf, settleWalls } from './shared/map.js';
 import { visibleCells, viewersOf, litCells, lightsOf, tokenVisible } from './shared/vision.js';
 import { drawWeather } from './ambience.js';
 import { zoneOpts } from './toolopts.js';
@@ -309,7 +309,8 @@ export function createBoard(canvas) {
     let h = map.w * 131 + map.h + (hasBg ? 7 : 0) + (map.wallsHidden ? 13 : 0);
     const f = map.floor;
     const w = map.walls;
-    for (let i = 0; i < f.length; i++) h = (Math.imul(h, 31) + f[i] * 5 + w[i]) | 0;
+    const k = map.kinds;
+    for (let i = 0; i < f.length; i++) h = (Math.imul(h, 1000003) + f[i] * 16 + w[i] * 4 + (k ? k[i] : 0)) | 0;
     return h;
   }
   function groundFor(map, hasBg) {
@@ -1525,7 +1526,7 @@ export function createBoard(canvas) {
       const i = idx(map, cell.x, cell.y);
       const isDoor = map.walls[i] === WALL.DOOR || map.walls[i] === WALL.DOOR_OPEN;
       const changes = [[i, 'w', isDoor ? WALL.WALL : WALL.DOOR]];
-      if (!isDoor && map.floor[i] === 0) changes.push([i, 'f', nearbyFloor(map, cell.x, cell.y)]);
+      if (!isDoor && (map.floor[i] === 0 || map.floor[i] === PAPER)) changes.push([i, 'f', nearbyFloor(map, cell.x, cell.y)]);
       commitChanges(changes);
       return;
     }
@@ -1540,14 +1541,11 @@ export function createBoard(canvas) {
     continueBuild(cell);
   }
 
+  // what goes under a new door: the room's floor before the garden's
   function nearbyFloor(map, x, y) {
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      if (inBounds(map, x + dx, y + dy)) {
-        const f = map.floor[idx(map, x + dx, y + dy)];
-        if (f) return f;
-      }
-    }
-    return 1;
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => inBounds(map, x + dx, y + dy)).map(([dx, dy]) => idx(map, x + dx, y + dy))
+      .filter((i) => map.floor[i] && map.floor[i] !== PAPER && !map.walls[i]).map((i) => map.floor[i]);
+    return near.find((f) => kindForGround(f) === WALL_KIND.BRICK) || near[0] || map.floor[idx(map, x, y)] || 1;
   }
 
   function continueBuild(cell) {
@@ -1565,7 +1563,7 @@ export function createBoard(canvas) {
           changes.push([i, 'f', store.build.terrain]);
           if (map.walls[i] === WALL.WALL) changes.push([i, 'w', 0]);
         } else if (store.tool === 'wall') {
-          changes.push([i, 'w', WALL.WALL]);
+          changes.push([i, 'k', store.build.wallKind || WALL_KIND.BRICK], [i, 'w', WALL.WALL]);
         } else if (store.tool === 'scatter') {
           scatterAt(s, map, x, y, i);
         } else if (store.tool === 'erase') {
@@ -1579,6 +1577,7 @@ export function createBoard(canvas) {
           }
         }
       }
+    changes.unshift(...settleWalls(map, changes.filter(([i, l, v]) => layerOf(map, l)[i] !== v)));
     applyLocal(changes, drag.stroke);
     drag.pending.push(...changes);
   }
@@ -1608,7 +1607,7 @@ export function createBoard(canvas) {
     const map = currentScene().map;
     const applied = [];
     for (const [i, layer, v] of changes) {
-      const arr = layer === 'f' ? map.floor : map.walls;
+      const arr = layerOf(map, layer);
       if (arr[i] === v) continue;
       const key = `${i}${layer}`;
       if (stroke && !stroke.has(key)) stroke.set(key, [i, layer, arr[i]]);
@@ -1638,7 +1637,7 @@ export function createBoard(canvas) {
     if (store.build.autoWall && store.tool === 'paint') {
       for (const i of autoWall(map)) {
         stroke.set(`${i}w`, stroke.get(`${i}w`) || [i, 'w', 0]);
-        drag.pending.push([i, 'w', WALL.WALL]);
+        drag.pending.push([i, 'w', WALL.WALL], ...edgeKind(i, stroke));
       }
     }
     if (drag.pending.length) send('map:paint', { sceneId: s.id, changes: dedupe(drag.pending, map) });
@@ -1648,21 +1647,29 @@ export function createBoard(canvas) {
     if (drag.scattered?.length) undoStack.push({ kind: 'props-add', sceneId: s.id, list: drag.scattered.map(({ x, y, type }) => ({ x, y, type })) });
   }
 
+  // walls that go up by themselves: the picked kind, or the one that suits the ground being painted
+  function edgeKind(i, stroke) {
+    const c = [[i, 'k', store.build.edgeKind || kindForGround(store.build.terrain)]];
+    applyLocal(c, stroke);
+    return c;
+  }
+
   function dedupe(changes, map) {
     const last = new Map();
     for (const c of changes) last.set(`${c[0]}${c[1]}`, c);
-    return [...last.values()].map(([i, l]) => [i, l, l === 'f' ? map.floor[i] : map.walls[i]]);
+    return [...last.values()].map(([i, l]) => [i, l, layerOf(map, l)[i]]);
   }
 
   function commitChanges(changes, room = null) {
     const s = currentScene();
     const stroke = new Map();
+    changes = [...settleWalls(s.map, changes), ...changes];
     applyLocal(changes, stroke);
     const all = [...changes];
     if (room && store.build.autoWall !== false) {
       for (const i of [...wallAround(s.map, room), ...autoWall(s.map)]) {
         if (!stroke.has(`${i}w`)) stroke.set(`${i}w`, [i, 'w', 0]);
-        all.push([i, 'w', WALL.WALL]);
+        all.push([i, 'w', WALL.WALL], ...edgeKind(i, stroke));
       }
     }
     if (!stroke.size) return;
@@ -1680,7 +1687,7 @@ export function createBoard(canvas) {
     const s = store.scenes[step.sceneId];
     if (!s) return;
     if (step.kind === 'paint') {
-      for (const [i, layer, v] of step.before) (layer === 'f' ? s.map.floor : s.map.walls)[i] = v;
+      for (const [i, layer, v] of step.before) layerOf(s.map, layer)[i] = v;
       send('map:paint', { sceneId: s.id, changes: step.before });
       for (const p of step.props) send('prop:add', { sceneId: s.id, prop: p });
     } else if (step.kind === 'prop-add') {

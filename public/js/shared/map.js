@@ -22,6 +22,49 @@ export const PAPER = 12;
 
 export const WALL = { NONE: 0, WALL: 1, DOOR: 2, DOOR_OPEN: 3 };
 
+/** What a wall is made of. Kept per square in map.kinds; 0 or missing means "whatever suits the ground around it". */
+export const WALL_KIND = { AUTO: 0, BRICK: 1, ROCK: 2, WOOD: 3 };
+const BUILT = new Set([1, 2, 8, 10]); // stone, planks, cobble, marble
+export const kindForGround = (terrain) => (terrain === 0 || terrain === PAPER || BUILT.has(terrain) ? WALL_KIND.BRICK : WALL_KIND.ROCK);
+/** How the wall on a square looks. */
+export function wallKind(map, x, y) {
+  const set = map.kinds?.[y * map.w + x];
+  if (set) return set;
+  let built = 0;
+  let wild = 0;
+  for (let ny = Math.max(0, y - 2); ny <= Math.min(map.h - 1, y + 2); ny++)
+    for (let nx = Math.max(0, x - 2); nx <= Math.min(map.w - 1, x + 2); nx++) {
+      const f = map.floor[ny * map.w + nx];
+      if (!f || f === PAPER || map.walls[ny * map.w + nx] === 1) continue;
+      if (BUILT.has(f)) built++;
+      else wild++;
+    }
+  return built >= wild ? WALL_KIND.BRICK : WALL_KIND.ROCK;
+}
+/** Walls near a change that were only ever guessed at: pin them to how they look now, so building next door can't turn brick into rock. */
+export function settleWalls(map, changes) {
+  const out = new Map();
+  const seen = new Set();
+  for (const [i, layer] of changes) {
+    if (layer === 'k' || seen.has(i)) continue;
+    seen.add(i);
+    const x = i % map.w;
+    const y = Math.floor(i / map.w);
+    for (let ny = Math.max(0, y - 2); ny <= Math.min(map.h - 1, y + 2); ny++)
+      for (let nx = Math.max(0, x - 2); nx <= Math.min(map.w - 1, x + 2); nx++) {
+        const n = ny * map.w + nx;
+        if (map.walls[n] && !map.kinds?.[n] && !out.has(n)) out.set(n, [n, 'k', wallKind(map, nx, ny)]);
+      }
+  }
+  return [...out.values()];
+}
+/** The list a change belongs to: f floor, w wall, k what the wall is made of. */
+export function layerOf(map, layer) {
+  if (layer === 'f') return map.floor;
+  if (layer === 'w') return map.walls;
+  return (map.kinds ||= new Array(map.w * map.h).fill(0));
+}
+
 export const PROPS = [
   'tree', 'pine', 'bush', 'rock', 'boulder', 'chest', 'barrel', 'crate', 'table', 'chair',
   'bed', 'bookshelf', 'pillar', 'statue', 'torch', 'campfire', 'altar', 'stairs', 'rubble', 'bones',
@@ -101,6 +144,7 @@ export function resizeMap(map, w, h) {
     for (let x = 0; x < Math.min(w, map.w); x++) {
       next.floor[y * next.w + x] = map.floor[y * map.w + x];
       next.walls[y * next.w + x] = map.walls[y * map.w + x];
+      if (map.kinds) layerOf(next, 'k')[y * next.w + x] = map.kinds[y * map.w + x];
     }
   }
   next.props = map.props.filter((p) => p.x < next.w && p.y < next.h);
@@ -127,6 +171,7 @@ export function validateMap(m) {
   const out = { w, h, floor: m.floor.slice(), walls: m.walls.slice(), props, bg, lights: cleanLights(m.lights, w, h) };
   // walls painted on an imported picture: keep them working but don't draw them again
   if (m.wallsHidden) out.wallsHidden = true;
+  if (okArr(m.kinds, 3) && m.kinds.some(Boolean)) out.kinds = m.kinds.slice();
   return out;
 }
 

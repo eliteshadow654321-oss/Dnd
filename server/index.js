@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { roll } from '../public/js/shared/dice.js';
-import { validateMap, validateProp, resizeMap, createMap, PAPER, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
+import { layerOf, validateMap, validateProp, resizeMap, createMap, PAPER, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
 import { parse as parseDice } from '../public/js/shared/dice.js';
 import { simulate, resolveAttack, attacksOf, gap, lineOfSight, sideOf, alive, narrate } from '../public/js/shared/combat.js';
 import { HEROES } from '../public/js/shared/bestiary.js';
@@ -16,6 +16,8 @@ import { buildSoloScene, spottedGroup, placeNear, monstersFromList } from './sol
 import { cleanFog, markExplored, emptyExplored, FOG_MODES, LIGHTING } from '../public/js/shared/vision.js';
 import { cleanSheet } from '../public/js/shared/sheet.js';
 import { ddbCharacterId } from '../public/js/shared/sheetimport.js';
+import { HEALS, changeItems, countName, giveItem, takeItem } from '../public/js/shared/items.js';
+import { itemName } from '../public/js/shared/gear.js';
 import { castSpell, shortRest, longRest, deathSave } from '../public/js/shared/play.js';
 import { resolveArea, concentrationCheck, startConcentration, dropConcentration, tickEffects, cleanEffects, spellDuration, tokenInCells, SAVE_ABILITIES, ABILITY_NAME } from '../public/js/shared/effects.js';
 import { templateGeom } from '../public/js/shared/areas.js';
@@ -552,6 +554,7 @@ io.on('connection', (socket) => {
       if (!Number.isInteger(i) || i < 0 || i >= s.map.w * s.map.h || !Number.isInteger(v)) continue;
       if (layer === 'f' && v >= 0 && v < TERRAIN.length) s.map.floor[i] = v;
       else if (layer === 'w' && v >= 0 && v <= 3) s.map.walls[i] = v;
+      else if (layer === 'k' && v >= 0 && v <= 3) layerOf(s.map, 'k')[i] = v;
       else continue;
       applied.push([i, layer, v]);
     }
@@ -738,6 +741,37 @@ io.on('connection', (socket) => {
     applyChar(c.s, c.t, r.patch);
     charSay(c.t, r.text);
     if (c.t.hp > 0 && room.initiative.active) maybeRunAI(room, broadcast);
+  });
+
+  // hand something to another character. Which item is named twice, by place and by name, in case the list just changed
+  socket.on('item:give', (data, reply = () => {}) => {
+    const c = myCharacter(data);
+    if (!c) return reply({ error: 'That isn’t your character.' });
+    const to = c.s.tokens[str(data?.to, 40)];
+    if (!to || to.id === c.t.id || (!me.isGM && (to.hidden || c.s.id !== room.activeScene || (to.kind === 'monster')))) return reply({ error: 'They aren’t here.' });
+    const at = Math.round(Number(data?.at));
+    if (!c.t.sheet.items?.[at] || itemName(c.t.sheet.items[at]) !== data?.name) return reply({ error: 'That isn’t there any more.' });
+    const r = giveItem(c.t, to, at, data?.n);
+    if (r.error) return reply({ error: r.error });
+    applyChar(c.s, c.t, r.from);
+    applyChar(c.s, to, r.to);
+    charSay(c.t, `gives ${countName(r.item, r.count)} to ${to.name}.`, { gmOnly: !!(c.t.hidden || to.hidden) });
+    reply({ ok: true });
+  });
+
+  socket.on('item:use', (data) => {
+    const c = myCharacter(data);
+    if (!c) return;
+    const at = Math.round(Number(data?.at));
+    const item = c.t.sheet.items?.[at];
+    if (!item || !HEALS[item.k]) return;
+    if (c.t.maxHp && c.t.hp >= c.t.maxHp) return socket.emit('toast', { kind: 'error', text: `${c.t.name} is already at full health.` });
+    const got = charRoll(c.t, HEALS[item.k], itemName(item)).total;
+    const hp = Math.min(c.t.maxHp || 9999, Math.max(0, c.t.hp) + got);
+    const healed = hp - Math.max(0, c.t.hp);
+    applyChar(c.s, c.t, { ...changeItems(c.t, takeItem(c.t.sheet.items, at, 1)), hp });
+    charSay(c.t, `uses ${itemName(item)} and regains ${healed} hit points.`);
+    if (room.initiative.active) maybeRunAI(room, broadcast);
   });
 
   socket.on('char:deathsave', (data) => {

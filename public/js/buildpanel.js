@@ -2,7 +2,7 @@
 import { store, on, emit, currentScene } from './store.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, modal } from './util.js';
-import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap, PAPER } from './shared/map.js';
+import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap, PAPER, WALL_KIND } from './shared/map.js';
 import { propIcon, PROP_ART, cellHash } from './textures.js';
 import { paintGround } from './mapart.js';
 import { parseUVTT, guessGrid } from './shared/uvtt.js';
@@ -12,7 +12,7 @@ const svg = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 const BUILD_TOOLS = [
   { id: 'paint', icon: svg('<path d="M14 4l6 6-8 8H6v-6z" fill="none"/><path d="M4 21c2 0 3-1 3-3"/>'), name: 'Paint', help: 'Drag to paint the ground. Painting over empty space adds walls around it automatically.' },
   { id: 'room', icon: svg('<rect x="4" y="5" width="16" height="14" rx="1" fill="none" stroke-width="2.4"/><path d="M9 19v-4h6v4" fill="none"/>'), name: 'Room', help: 'Drag a rectangle to carve out a room. Walls go up around it automatically.' },
-  { id: 'wall', icon: svg('<path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6" fill="none"/>'), name: 'Walls', help: 'Drag to draw walls.' },
+  { id: 'wall', icon: svg('<path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6" fill="none"/>'), name: 'Walls', help: 'Pick what the wall is made of, then drag to draw it. Drawing over an old wall changes its type.' },
   { id: 'door', icon: svg('<path d="M6 21V4h12v17M3 21h18" fill="none"/><circle cx="15" cy="13" r="1.2"/>'), name: 'Door', help: 'Click a wall to put a door in it (click again to remove). Anyone can double-click a door to open or close it.' },
   { id: 'fill', icon: svg('<path d="M5 11l7-7 7 7-7 7z" fill="none"/><path d="M20 15c0 2-1 4-2 4s-2-2-2-4l2-3z"/>'), name: 'Fill', help: 'Click to fill an area with the selected ground.' },
   { id: 'prop', icon: svg('<path d="M12 3l6 9h-3l4 6H5l4-6H6z" fill="none"/><path d="M12 18v3"/>'), name: 'Objects', help: 'Pick an object below, then click the map to place it. Shift+click rotates it.' },
@@ -56,6 +56,20 @@ function groundThumb(id) {
     return paintGround(map, false, 16).canvas.toDataURL('image/jpeg', 0.85);
   });
 }
+const WALL_KINDS = [[1, 'Brick'], [3, 'Wood'], [2, 'Rock']];
+function wallThumb(kind) {
+  return cached(`wall:${kind}`, () => {
+    const map = createMap(MIN_SIZE, MIN_SIZE, kind === WALL_KIND.ROCK ? 4 : 1);
+    map.kinds = map.walls.map(() => kind);
+    for (let i = 0; i < 24; i++) map.walls[i] = 1;
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 64;
+    c.getContext('2d').drawImage(paintGround(map, false, 32).canvas, 64, 48, 96, 64, 0, 0, 96, 64);
+    return c.toDataURL('image/jpeg', 0.85);
+  });
+}
+const wallPicker = (key, value, auto) => `<div class="wall-grid" data-wallpick="${key}">${auto ? `<button class="ground ${value ? '' : 'on'}" data-kind="0" title="Brick around floors, rock around the outdoors"><span class="auto">Auto</span><small>Match ground</small></button>` : ''}${WALL_KINDS.map(([k, n]) => `<button class="ground ${k === value ? 'on' : ''}" data-kind="${k}" title="${n}"><span style="background-image:url(${wallThumb(k)})"></span><small>${n}</small></button>`).join('')}</div>`;
 const propThumb = (k) => cached(`prop:${k}`, () => propIcon(k));
 
 let open = false;
@@ -96,7 +110,8 @@ function render() {
       <div class="tool-help">${tool.help}</div>
     </div>
     ${usesTerrain ? `<div><h3>Ground <span class="pick">${TERRAIN[b.terrain]?.name || ''}</span></h3><div class="ground-grid">${GROUND_ORDER.map((id) => TERRAIN[id]).map((t) => `<button class="ground ${t.id === b.terrain ? 'on' : ''}" data-terrain="${t.id}" title="${t.name}"><span style="background-image:url(${groundThumb(t.id)})"></span><small>${t.name.replace(' floor', '').replace(' planks', '')}</small></button>`).join('')}</div>
-      ${tool.id !== 'fill' ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="auto-wall" ${b.autoWall ? 'checked' : ''}/> Add walls around the edges automatically</label>` : ''}</div>` : ''}
+      ${tool.id !== 'fill' ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="auto-wall" ${b.autoWall ? 'checked' : ''}/> Add walls around the edges automatically</label>${b.autoWall ? wallPicker('edgeKind', b.edgeKind || 0, true) : ''}` : ''}</div>` : ''}
+    ${tool.id === 'wall' ? `<div><h3>Made of <span class="pick">${WALL_KINDS.find(([k]) => k === (b.wallKind || 1))[1]}</span></h3>${wallPicker('wallKind', b.wallKind || 1)}</div>` : ''}
     ${tool.id === 'scatter' ? `<div><h3>Scatter mix</h3><div class="scatter-grid">${SCATTER_SETS.map(([k, name, show]) => `<button class="mix ${k === (b.scatterSet || 'forest') ? 'on' : ''}" data-mix="${k}"><span class="mix-pics">${show.map((p) => `<i style="background-image:url(${propThumb(p)})"></i>`).join('')}</span>${name}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px"><span class="muted" style="flex:none">How thick</span><div class="seg" id="density">${[[0.15, 'Sparse'], [0.3, 'Some'], [0.55, 'Dense']].map(([v, n]) => `<button data-density="${v}" class="${(b.scatterDensity || 0.3) === v ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>` : ''}
     ${usesBrush ? `<div><h3>Brush size</h3><div class="brushes" id="brush">${[1, 2, 3, 5, 8].map((n) => `<button data-brush="${n}" class="${n === b.brush ? 'on' : ''}" title="${n}×${n} squares"><i style="width:${6 + n * 2.6}px;height:${6 + n * 2.6}px"></i><small>${n}×${n}</small></button>`).join('')}</div></div>` : ''}
@@ -106,7 +121,10 @@ function render() {
   renderMapInfo();
   p.scrollTop = keepScroll;
   p.onclick = onClick;
-  p.querySelector('#auto-wall')?.addEventListener('change', (e) => (store.build.autoWall = e.target.checked));
+  p.querySelector('#auto-wall')?.addEventListener('change', (e) => {
+    store.build.autoWall = e.target.checked;
+    render();
+  });
 }
 
 function renderMapInfo() {
@@ -249,7 +267,8 @@ async function onClick(e) {
     render();
     return;
   }
-  if (btn.dataset.terrain) b.terrain = Number(btn.dataset.terrain);
+  if (btn.dataset.kind) b[btn.closest('[data-wallpick]').dataset.wallpick] = Number(btn.dataset.kind);
+  else if (btn.dataset.terrain) b.terrain = Number(btn.dataset.terrain);
   else if (btn.dataset.brush) b.brush = Number(btn.dataset.brush);
   else if (btn.dataset.prop) b.prop = btn.dataset.prop;
   else if (btn.dataset.scale) b.propScale = Number(btn.dataset.scale);

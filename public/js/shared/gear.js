@@ -130,9 +130,9 @@ export const ITEMS = {
   })),
 };
 export const GROUPS = ['Armor and shields', 'Simple weapons', 'Martial weapons', 'Adventuring gear'];
-export const itemName = (i) => `${ITEMS[i.k]?.name || i.name || 'Something'}${i.plus ? ` +${i.plus}` : ''}`;
+export const itemName = (i) => `${i.name || ITEMS[i.k]?.name || 'Something'}${i.plus ? ` +${i.plus}` : ''}`;
 export const equippable = (i) => !!(ITEMS[i.k]?.weapon || ITEMS[i.k]?.armor || ITEMS[i.k]?.shield);
-export const weightOf = (items) => Math.round((items || []).reduce((n, i) => n + (ITEMS[i.k]?.wt || 0) * i.n, 0) * 10) / 10;
+export const weightOf = (items) => Math.round((items || []).reduce((n, i) => n + (i.wt ?? ITEMS[i.k]?.wt ?? 0) * i.n, 0) * 10) / 10;
 /** 0.05 -> '5 cp', 0.5 -> '5 sp', 15 -> '15 gp' */
 export const price = (gp) => (gp >= 1 ? `${Number(gp.toFixed(2)).toLocaleString('en-US')} gp` : gp >= 0.1 ? `${Math.round(gp * 10)} sp` : `${Math.round(gp * 100)} cp`);
 

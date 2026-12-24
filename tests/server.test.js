@@ -404,6 +404,33 @@ test('spells, rests and death saves: the server rolls and keeps the sheet honest
   [gm, pl, p2].forEach((s) => s.close());
 });
 
+test('players hand items to each other, drink potions, and can only give away their own things', async () => {
+  const { gm, pl, p2, sceneId } = await table();
+  const { blankSheet } = await import('../public/js/shared/sheet.js');
+  const add = async (who, name, items, hp) => {
+    const up = new Promise((r) => who.on('token:upsert', (x) => x.token.name === name && r(x)));
+    who.emit('token:add', { sceneId, token: { name, kind: 'pc', x: 1, y: 1, hp, maxHp: 20, sheet: { ...blankSheet(), items } } });
+    return (await up).token;
+  };
+  const a = await add(pl, 'Ana', [{ k: 'potion-of-healing', n: 2 }, { name: 'Odd key', n: 1, text: 'Hums' }], 1);
+  const b = await add(p2, 'Bo', [], 20);
+  const ask = (who, evt, d) => new Promise((r) => who.emit(evt, d, r));
+  assert.ok((await ask(p2, 'item:give', { sceneId, id: a.id, to: b.id, at: 1, name: 'Odd key', n: 1 })).error);
+  assert.ok((await ask(pl, 'item:give', { sceneId, id: a.id, to: b.id, at: 0, name: 'Odd key', n: 1 })).error, 'the wrong place');
+  const seen = [];
+  gm.on('token:upsert', (x) => seen.push(x.token));
+  assert.deepEqual(await ask(pl, 'item:give', { sceneId, id: a.id, to: b.id, at: 1, name: 'Odd key', n: 1 }), { ok: true });
+  const up = new Promise((r) => pl.on('token:upsert', (x) => x.token.hp > 1 && x.token.id === a.id && r()));
+  pl.emit('item:use', { sceneId, id: a.id, at: 0 });
+  await up;
+  await new Promise((r) => setTimeout(r, 80));
+  const last = (id) => seen.filter((t) => t.id === id).at(-1);
+  assert.deepEqual(last(b.id).sheet.items, [{ name: 'Odd key', n: 1, text: 'Hums' }]);
+  assert.deepEqual(last(a.id).sheet.items, [{ k: 'potion-of-healing', n: 1 }]);
+  assert.ok(last(a.id).hp >= 5 && last(a.id).hp <= 11);
+  [gm, pl, p2].forEach((s) => s.close());
+});
+
 test('spell areas roll saves for everyone inside; damage tests concentration; effects tick each turn', async () => {
   const { gm, pl, p2, sceneId } = await table();
   const ids = [];

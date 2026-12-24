@@ -2,7 +2,7 @@
 // picture and redrawn only when the map changes, which leaves room for richer art:
 // seamless flagstones and planks that run across squares, walls with a visible face,
 // soft shadows, scattered details, and a cross-hatched rock border around dungeons.
-import { WALL } from './shared/map.js';
+import { WALL, WALL_KIND, wallKind } from './shared/map.js';
 import { cellHash as hash } from './textures.js';
 
 const TAU = Math.PI * 2;
@@ -597,65 +597,59 @@ function paintShadows(ctx, map, hasBg) {
 }
 
 // ------------------------------------------------------------------ walls
-// Built places (stone, wood, cobble, marble floors) get masonry with a visible front face.
-// Caves and the outdoors get rough rock with ragged edges.
-const BUILT = new Set([T.stone, T.wood, T.cobble, T.marble]);
-function wallStyle(map, x, y) {
-  let built = 0;
-  let wild = 0;
-  for (let dy = -2; dy <= 2; dy++)
-    for (let dx = -2; dx <= 2; dx++) {
-      const f = floorAt(map, x + dx, y + dy);
-      if (f <= 0 || f === T.paper || isWall(map, x + dx, y + dy)) continue;
-      if (BUILT.has(f)) built++;
-      else wild++;
-    }
-  return built >= wild ? 'masonry' : 'rock';
-}
-
+// Brick has a visible front face, wood is upright planks, rock has ragged edges.
 function paintWalls(ctx, map, hasBg, px) {
   const rocks = [];
   for (let y = 0; y < map.h; y++)
     for (let x = 0; x < map.w; x++) {
       if (!isWall(map, x, y)) continue;
-      if (wallStyle(map, x, y) === 'rock') rocks.push([x, y]);
-      else masonry(ctx, map, x, y, hasBg);
+      const kind = wallKind(map, x, y);
+      if (kind === WALL_KIND.ROCK) rocks.push([x, y]);
+      else masonry(ctx, map, x, y, hasBg, kind === WALL_KIND.WOOD);
     }
   if (rocks.length) rockWalls(ctx, map, rocks, hasBg);
 }
 
-function masonry(ctx, map, x, y, hasBg) {
+function masonry(ctx, map, x, y, hasBg, wood) {
   const FACE = 0.42;
   const below = (map.walls[(y + 1) * map.w + x] ?? WALL.WALL);
   const openBelow = y + 1 < map.h && (openAt(map, x, y + 1, hasBg) || below === WALL.DOOR || below === WALL.DOOR_OPEN);
   const top = openBelow ? 1 - FACE : 1;
   const n = fbm(x * 0.5, y * 0.5, 900);
-  ctx.fillStyle = `rgb(${30 + n * 12},${30 + n * 12},${36 + n * 14})`;
+  ctx.fillStyle = wood ? `rgb(${74 + n * 18},${48 + n * 14},${27 + n * 9})` : `rgb(${30 + n * 12},${30 + n * 12},${36 + n * 14})`;
   ctx.fillRect(x, y, 1.002, top + 0.002);
-  // cap stones on top of the wall
+  // cap stones, or the beam along the top
   ctx.strokeStyle = 'rgba(255,255,255,0.07)';
   ctx.lineWidth = 0.02;
   ctx.beginPath();
   const off = (y % 2) * 0.5;
-  ctx.moveTo(x, y + top / 2);
-  ctx.lineTo(x + 1, y + top / 2);
-  ctx.moveTo(x + off + 0.25, y);
-  ctx.lineTo(x + off + 0.25, y + top / 2);
-  ctx.moveTo(x + ((off + 0.75) % 1), y + top / 2);
-  ctx.lineTo(x + ((off + 0.75) % 1), y + top);
+  if (wood) {
+    ctx.strokeStyle = 'rgba(30,16,6,0.55)';
+    const across = isWall(map, x - 1, y) || isWall(map, x + 1, y) || !(isWall(map, x, y - 1) || isWall(map, x, y + 1));
+    for (const t of [0.3, 0.68]) {
+      ctx.moveTo(across ? x : x + t, across ? y + top * t : y);
+      ctx.lineTo(across ? x + 1 : x + t, across ? y + top * t : y + top);
+    }
+  } else {
+    ctx.moveTo(x, y + top / 2);
+    ctx.lineTo(x + 1, y + top / 2);
+    ctx.moveTo(x + off + 0.25, y);
+    ctx.lineTo(x + off + 0.25, y + top / 2);
+    ctx.moveTo(x + ((off + 0.75) % 1), y + top / 2);
+    ctx.lineTo(x + ((off + 0.75) % 1), y + top);
+  }
   ctx.stroke();
   if (openBelow) {
     const fy = y + top;
     const g = ctx.createLinearGradient(0, fy, 0, y + 1);
-    g.addColorStop(0, '#8d8894');
-    g.addColorStop(0.5, '#68646f');
-    g.addColorStop(1, '#45424c');
+    (wood ? ['#a87443', '#875a31', '#5c3a1c'] : ['#8d8894', '#68646f', '#45424c']).forEach((c, k) => g.addColorStop(k / 2, c));
     ctx.fillStyle = g;
     ctx.fillRect(x, fy, 1.002, FACE);
-    ctx.strokeStyle = 'rgba(25,22,30,0.75)';
+    ctx.strokeStyle = wood ? 'rgba(45,25,10,0.8)' : 'rgba(25,22,30,0.75)';
     ctx.lineWidth = 0.022;
     ctx.beginPath();
-    const rows = 2;
+    const rows = wood ? 0 : 2;
+    if (wood) for (const t of [0, 0.25, 0.5, 0.75]) { ctx.moveTo(x + t, fy); ctx.lineTo(x + t, y + 1); }
     for (let r = 1; r < rows; r++) {
       ctx.moveTo(x, fy + (FACE / rows) * r);
       ctx.lineTo(x + 1, fy + (FACE / rows) * r);

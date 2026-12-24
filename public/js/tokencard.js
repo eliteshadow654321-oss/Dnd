@@ -3,7 +3,7 @@ import { store, on, currentScene, canControl, emit } from './store.js';
 import { send } from './net.js';
 import { $, esc, initials, modal } from './util.js';
 import { conditionColor } from './board.js';
-import { tokenForm, myTurn, showTab } from './sidebar.js';
+import { tokenForm, myTurn, showTab, currentView } from './sidebar.js';
 import { spellByName } from './shared/spells.js';
 import { hitDiceLeft } from './shared/play.js';
 import { attacksOf } from './shared/combat.js';
@@ -27,7 +27,9 @@ export function initTokenCard() {
     render();
     // picking a token brings its combat controls up, unless you're in the middle of typing
     const typing = document.activeElement?.closest?.('input, textarea, select');
-    if (sel && !typing) showTab('combat');
+    // (a hero picked while the Character tab is open shows up there instead)
+    const here = currentView() === 'character' && canControl(sel) && sel.kind === 'pc';
+    if (sel && !typing && !here) showTab('combat');
   });
   on('tokens', render);
   on('scene-view', render);

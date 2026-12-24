@@ -96,7 +96,8 @@ export function cleanSheet(s) {
   // what they carry. Known things by key, anything else by name
   if (Array.isArray(s.items)) {
     out.items = s.items.filter((i) => i && (/^[A-Za-z0-9-]{1,40}$/.test(i.k || '') || text(i.name, 60).trim())).slice(0, 80).map((i) => ({
-      ...(/^[A-Za-z0-9-]{1,40}$/.test(i.k || '') ? { k: i.k } : { name: text(i.name, 60).trim() }), n: int(i.n, 1, 999, 1), ...(i.on ? { on: true } : {}), ...(int(i.plus, 0, 3, 0) ? { plus: int(i.plus, 0, 3, 0) } : {}),
+      ...(/^[A-Za-z0-9-]{1,40}$/.test(i.k || '') ? { k: i.k } : {}), ...(text(i.name, 60).trim() ? { name: text(i.name, 60).trim() } : {}), n: int(i.n, 1, 999, 1), ...(i.on ? { on: true } : {}), ...(int(i.plus, 0, 3, 0) ? { plus: int(i.plus, 0, 3, 0) } : {}),
+      ...(text(i.text, 400).trim() ? { text: text(i.text, 400).trim() } : {}), ...(Number(i.wt) > 0 ? { wt: Math.min(999, Math.round(Number(i.wt) * 10) / 10) } : {}),
     }));
   }
   return out;

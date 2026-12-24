@@ -5,6 +5,8 @@ import { $, $$, esc, toast, initials, modal } from './util.js';
 import { initSidebar, renderChatMessage } from './sidebar.js';
 import { initBuildPanel } from './buildpanel.js';
 import { initTokenCard } from './tokencard.js';
+import { layerOf } from './shared/map.js';
+import { initCharPanel } from './charpanel.js';
 import { HEROES } from './shared/bestiary.js';
 import { initGmTools, showHandout, setSession } from './gmtools.js';
 import { initToolOptions } from './toolopts.js';
@@ -273,6 +275,7 @@ function ensureUi() {
   initAreaDialog();
   initBuildPanel(board);
   initTokenCard(board);
+  initCharPanel();
   initGmTools(board);
   initToolOptions(board);
 }
@@ -598,7 +601,7 @@ socket.on('scene:activate', ({ id }) => {
 socket.on('map:paint', ({ sceneId, changes }) => {
   const s = sceneOf(sceneId);
   if (!s) return;
-  for (const [i, layer, v] of changes) (layer === 'f' ? s.map.floor : s.map.walls)[i] = v;
+  for (const [i, layer, v] of changes) layerOf(s.map, layer)[i] = v;
   emit('map-paint');
 });
 socket.on('fog:config', ({ sceneId, fog }) => {

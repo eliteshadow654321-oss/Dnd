@@ -13,12 +13,14 @@ let board;
 const TABS = {
   log: [['chat', 'Log']],
   combat: [['combat', 'Selected token'], ['turns', 'Turn order']],
+  character: [['character', 'Character']],
   tokens: [['party', 'On the map'], ['gm:monsters', 'Monsters'], ['gm:encounter', 'Encounters']],
   notes: [['journal', 'Journal'], ['gm:notes', 'DM notes'], ['gm:handouts', 'Handouts'], ['gm:library', 'Library']],
   world: [['scenes', 'Scenes'], ['gm:mood', 'Atmosphere'], ['gm:tools', 'Generators'], ['gm:table', 'Table']],
 };
 const lastView = {};
 let current = 'chat';
+export const currentView = () => current;
 const viewsOf = (tab) => TABS[tab].filter(([v]) => store.isGM || (!v.startsWith('gm:') && v !== 'scenes'));
 
 /** Bring a side tab, or one of the views inside it, to the front. */
@@ -38,6 +40,7 @@ export function showTab(name) {
   const panel = view.split(':')[0];
   $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== panel));
   if (panel === 'gm') emit('gm-section', view.slice(3));
+  emit('side-view', view);
 }
 
 function foldPanel(folded) {
@@ -288,7 +291,7 @@ function renderParty() {
     ${section(store.isGM ? 'Creatures & NPCs' : 'Others on the map', others)}
     ${tokens.length ? '' : '<div class="empty">No tokens yet. Add one to get started!</div>'}`;
   panel.querySelector('#add-token-btn').addEventListener('click', () => tokenForm());
-  panel.querySelector('#build-char-btn').addEventListener('click', () => window.open(`/characters?table=${encodeURIComponent(store.code)}&seat=${seat}#new`, '_blank'));
+  panel.querySelector('#build-char-btn').addEventListener('click', newCharacter);
   panel.querySelectorAll('[data-saved]').forEach((b) =>
     b.addEventListener('click', () => {
       const c = savedChars().find((x) => x.savedId === b.dataset.saved);
@@ -304,6 +307,8 @@ function renderParty() {
     }),
   );
 }
+
+export const newCharacter = () => window.open(`/characters?table=${encodeURIComponent(store.code)}&seat=${seat}#new`, '_blank');
 
 function renderPartySelection() {
   $$('[data-panel=party] [data-token]').forEach((el) => el.classList.toggle('sel', el.dataset.token === store.selected || store.group.has(el.dataset.token)));
