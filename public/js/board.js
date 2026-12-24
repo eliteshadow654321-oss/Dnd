@@ -1,14 +1,14 @@
 // The battle map: drawing, camera, and every click/drag on the table.
-import { store, emit, on, currentScene, canControl } from './store.js';
+import { store, emit, on, currentScene, canControl, pickedTokens } from './store.js';
 import { send, request } from './net.js';
 import { terrainTile, terrainColor, wallTexture, PROP_ART, cellHash } from './textures.js';
-import { autoWall, idx, inBounds, WALL } from './shared/map.js';
+import { autoWall, wallAround, idx, inBounds, WALL, PAPER } from './shared/map.js';
 import { visibleCells, viewersOf, litCells, lightsOf, tokenVisible } from './shared/vision.js';
 import { drawWeather } from './ambience.js';
 import { zoneOpts } from './toolopts.js';
 import { paintGround, animateLiquids } from './mapart.js';
 import { ZONE_THEMES } from './shared/zones.js';
-import { templateGeom, CONE_HALF } from './shared/areas.js';
+import { templateGeom, cellsInPolygon, CONE_HALF } from './shared/areas.js';
 import { tokenInCells } from './shared/effects.js';
 
 const FEET_PER_CELL = 5;
@@ -526,7 +526,9 @@ export function createBoard(canvas) {
         ctx.fillText(initials(tk.name), cx, cy + 0.02);
       }
       ctx.lineWidth = 0.06;
-      ctx.strokeStyle = store.selected === tk.id ? '#ffd27a' : 'rgba(255,255,255,0.85)';
+      const picked = store.selected === tk.id || store.group.has(tk.id) || boxed.has(tk.id);
+      ctx.strokeStyle = picked ? '#ffd27a' : 'rgba(255,255,255,0.85)';
+      if (picked && (store.group.size || boxed.size)) ctx.lineWidth = 0.1;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.stroke();
@@ -795,7 +797,40 @@ export function createBoard(canvas) {
         ctx.strokeRect(cx - off, cy - off, b, b);
       }
     }
-    if (store.isGM && store.tool === 'fog' && pointer.inside) {
+    if (drag?.kind === 'box' || drag?.kind === 'fogrect') {
+      const r = boxRect();
+      const fog = drag.kind === 'fogrect';
+      ctx.fillStyle = fog ? 'rgba(120,190,255,0.22)' : 'rgba(255,210,122,0.14)';
+      ctx.strokeStyle = fog ? 'rgba(160,220,255,0.95)' : 'rgba(255,210,122,0.95)';
+      ctx.lineWidth = 2 / cam.z;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+    }
+    if (fogPoly) {
+      const tip = snapCorner({ x: pointer.wx, y: pointer.wy });
+      ctx.fillStyle = 'rgba(120,190,255,0.22)';
+      ctx.strokeStyle = 'rgba(160,220,255,0.95)';
+      ctx.lineWidth = 2.5 / cam.z;
+      ctx.beginPath();
+      fogPoly.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      if (pointer.inside) ctx.lineTo(tip.x, tip.y);
+      ctx.fill();
+      ctx.stroke();
+      fogPoly.forEach((p, k) => {
+        ctx.fillStyle = k ? '#d7efff' : '#ffd27a';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (k ? 4 : 7) / cam.z, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    if (store.isGM && store.tool === 'fog' && store.fogBrush.shape !== 'brush' && pointer.inside && !drag) {
+      const p = snapCorner({ x: pointer.wx, y: pointer.wy });
+      ctx.fillStyle = 'rgba(160,220,255,0.95)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4 / cam.z, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (store.isGM && store.tool === 'fog' && store.fogBrush.shape === 'brush' && pointer.inside) {
       const b = store.fogBrush.size;
       const off = Math.floor((b - 1) / 2);
       ctx.strokeStyle = store.fogBrush.reveal ? 'rgba(160,220,255,0.9)' : 'rgba(40,40,60,0.95)';
@@ -842,6 +877,125 @@ export function createBoard(canvas) {
 
   // ---------------------------------------------------------------- input
   let hoverToken = null;
+  let fogPoly = null; // corners clicked so far with the fog shape tool
+  let boxed = new Set(); // tokens inside the selection box being dragged
+  const picking = () => store.tool === 'select' || store.tool === 'group';
+  const boxRect = () => ({ x: Math.min(drag.start.x, drag.end.x), y: Math.min(drag.start.y, drag.end.y), w: Math.abs(drag.end.x - drag.start.x), h: Math.abs(drag.end.y - drag.start.y) });
+
+  function pickGroup(ids) {
+    const s = currentScene();
+    const keep = [...new Set(ids)].filter((id) => canControl(s?.tokens[id]));
+    store.group = new Set(keep.length > 1 ? keep : []);
+    const main = keep.includes(store.selected) ? store.selected : keep[0] || null;
+    store.selected = main;
+    emit('selection', main);
+  }
+  function togglePick(id) {
+    const now = store.group.size ? [...store.group] : store.selected ? [store.selected] : [];
+    pickGroup(now.includes(id) ? now.filter((x) => x !== id) : [...now, id]);
+  }
+  // picking one token anywhere else (a list, a new token) ends the group
+  on('selection', (id) => {
+    if (store.group.size && !store.group.has(id)) {
+      store.group = new Set();
+      emit('group');
+    }
+  });
+  on('tokens', () => {
+    const s = currentScene();
+    if (![...store.group].some((id) => !s?.tokens[id])) return;
+    const left = [...store.group].filter((id) => s?.tokens[id]);
+    store.group = new Set(left.length > 1 ? left : []);
+    if (!store.selected && left[0]) store.selected = left[0];
+    emit('selection', store.selected);
+  });
+  const dropShape = () => (fogPoly = null);
+  on('tool', dropShape);
+  on('scene-view', dropShape);
+  on('fog-shape', dropShape);
+  on('fog-finish', finishFogPoly);
+
+  function applyFog(s, cells) {
+    if (!s?.fog || !cells.length) return;
+    const arr = s.fog.explored.split('');
+    for (const i of cells) arr[i] = store.fogBrush.reveal ? '1' : '0';
+    s.fog.explored = arr.join('');
+    fogDirty = true;
+    send('fog:set', { sceneId: s.id, cells, value: store.fogBrush.reveal });
+  }
+  function finishFogPoly() {
+    const s = currentScene();
+    const pts = fogPoly;
+    fogPoly = null;
+    emit('fog-corners', 0);
+    if (!s || !pts) return;
+    const cells = cellsInPolygon(s.map, pts);
+    if (cells.length) applyFog(s, cells);
+    else emit('hint', 'Click at least three corners around some squares.');
+  }
+  function addFogCorner(w) {
+    const p = snapCorner(w);
+    const first = fogPoly?.[0];
+    if (first && fogPoly.length >= 3 && (p.x === first.x && p.y === first.y)) return finishFogPoly();
+    const last = fogPoly?.[fogPoly.length - 1];
+    if (last && last.x === p.x && last.y === p.y) return;
+    (fogPoly ||= []).push(p);
+    emit('fog-corners', fogPoly.length);
+  }
+
+  // ---- copy, paste, hide and remove for whatever is picked
+  let clipboard = [];
+  function copyPicked() {
+    if (!store.isGM) return;
+    const list = pickedTokens();
+    if (!list.length) return emit('hint', 'Pick a token first.');
+    clipboard = list.map((t) => structuredClone(t));
+    emit('toast', { text: `Copied ${list.length === 1 ? list[0].name : `${list.length} tokens`}. Ctrl+V pastes where your mouse is.`, kind: 'good' });
+    emit('group');
+  }
+  function pasteCopied(atPointer = true) {
+    const s = currentScene();
+    if (!store.isGM || !s || !clipboard.length) return;
+    const x0 = Math.min(...clipboard.map((t) => t.x));
+    const y0 = Math.min(...clipboard.map((t) => t.y));
+    const x1 = Math.max(...clipboard.map((t) => t.x + (t.size || 1)));
+    const y1 = Math.max(...clipboard.map((t) => t.y + (t.size || 1)));
+    const at = atPointer && pointer.inside ? { x: Math.floor(pointer.wx), y: Math.floor(pointer.wy) } : { x: Math.round(toWorld(W / 2, H / 2).x - (x1 - x0) / 2), y: Math.round(toWorld(W / 2, H / 2).y - (y1 - y0) / 2) };
+    const dx = Math.max(0, Math.min(s.map.w - (x1 - x0), at.x)) - x0;
+    const dy = Math.max(0, Math.min(s.map.h - (y1 - y0), at.y)) - y0;
+    const names = new Set(Object.values(s.tokens).map((t) => t.name));
+    for (const t of clipboard) {
+      const { id, zoneId, group, persona, talk, effects, concentration, ...rest } = t;
+      const stem = t.name.replace(/ \d+$/, '');
+      let name = t.name;
+      for (let n = 2; names.has(name); n++) name = `${stem} ${n}`;
+      names.add(name);
+      // a copied townsperson has no personality of their own, so they become a plain creature
+      send('token:add', { sceneId: s.id, token: { ...rest, name, kind: t.kind === 'npc' ? 'monster' : t.kind, x: t.x + dx, y: t.y + dy } });
+    }
+  }
+  function hidePicked() {
+    const s = currentScene();
+    const list = pickedTokens();
+    if (!store.isGM || !list.length) return;
+    const hidden = list.some((t) => !t.hidden); // a mixed group all hides first
+    for (const t of list) send('token:update', { sceneId: s.id, id: t.id, patch: { hidden } });
+    emit('toast', { text: `${list.length === 1 ? list[0].name : `${list.length} tokens`} ${hidden ? 'hidden from' : 'shown to'} players` });
+  }
+  function removePicked() {
+    const s = currentScene();
+    const list = pickedTokens();
+    if (list.length === 1) send('token:remove', { sceneId: s.id, id: list[0].id });
+    else if (list.length) emit('remove-group', list.map((t) => t.id));
+  }
+  function movePicked(dx, dy) {
+    const s = currentScene();
+    for (const t of pickedTokens()) {
+      t.x += dx;
+      t.y += dy;
+      send('token:update', { sceneId: s.id, id: t.id, patch: { x: t.x, y: t.y } });
+    }
+  }
   const isBuildTool = (t) => ['paint', 'wall', 'door', 'erase', 'fill', 'room', 'prop', 'scatter'].includes(t);
 
   function tokenAt(wx, wy) {
@@ -868,8 +1022,11 @@ export function createBoard(canvas) {
         if (drag?.kind === 'token') {
           const d = display.get(drag.id);
           if (d) Object.assign(d, drag.origin);
+          for (const o of drag.others) if (display.get(o.id)) Object.assign(display.get(o.id), o.origin);
           drag = null;
-        } else if (drag) endDrag();
+        } else if (drag && !['box', 'fogrect'].includes(drag.kind)) endDrag();
+        drag = null;
+        boxed = new Set();
         const [p1, p2] = [...touches.values()];
         const r = canvas.getBoundingClientRect();
         const mid = { x: (p1.x + p2.x) / 2 - r.left, y: (p1.y + p2.y) / 2 - r.top };
@@ -914,6 +1071,13 @@ export function createBoard(canvas) {
       return;
     }
     if (tool === 'fog' && store.isGM) {
+      if (store.fogBrush.shape !== 'brush') {
+        if (!s.fog || s.fog.mode === 'off') return emit('hint', 'Turn fog on first, in the bar above the map.');
+        // a tap adds its corner when the finger lifts, so two fingers can still zoom
+        if (store.fogBrush.shape === 'rect') drag = { kind: 'fogrect', start: snapCorner(w), end: snapCorner(w) };
+        else drag = { kind: 'fogcorner' };
+        return;
+      }
       drag = { kind: 'fog', cells: new Set() };
       paintFog(s, cell);
       return;
@@ -937,15 +1101,24 @@ export function createBoard(canvas) {
     }
     // select / move
     const tk = tokenAt(w.x, w.y);
+    const several = e.shiftKey || tool === 'group';
     if (tk) {
-      select(tk.id);
-      if (canControl(tk)) {
+      const inGroup = store.group.has(tk.id);
+      const mine = canControl(tk);
+      if (!inGroup && !(several && mine)) select(tk.id);
+      if (mine) {
         const size = tk.size || 1;
         drag = {
           kind: 'token', id: tk.id, size, origin: { x: tk.x, y: tk.y }, snapped: { x: tk.x, y: tk.y },
-          grab: { x: w.x - tk.x, y: w.y - tk.y }, moved: false,
+          grab: { x: w.x - tk.x, y: w.y - tk.y }, moved: false, toggle: several, inGroup,
+          // shift+drag moves just this one out of the group
+          others: inGroup && !e.shiftKey ? pickedTokens().filter((o) => o.id !== tk.id).map((o) => ({ id: o.id, origin: { x: o.x, y: o.y } })) : [],
         };
       }
+      return;
+    }
+    if (several) {
+      drag = { kind: 'box', start: { x: w.x, y: w.y }, end: { x: w.x, y: w.y } };
       return;
     }
     startPan(e, true);
@@ -975,7 +1148,7 @@ export function createBoard(canvas) {
     if (!drag) {
       const tk = tokenAt(pointer.wx, pointer.wy);
       hoverToken = tk?.id || null;
-      canvas.style.cursor = store.targeting ? (tk ? 'crosshair' : 'not-allowed') : spaceDown ? 'grab' : tk && store.tool === 'select' ? (canControl(tk) ? 'move' : 'pointer') : store.tool === 'select' ? 'grab' : cursorFor(store.tool);
+      canvas.style.cursor = store.targeting ? (tk ? 'crosshair' : 'not-allowed') : spaceDown ? 'grab' : tk && picking() ? (canControl(tk) ? 'move' : 'pointer') : store.tool === 'select' ? 'grab' : cursorFor(store.tool);
       return;
     }
     if (drag.pan) {
@@ -994,6 +1167,16 @@ export function createBoard(canvas) {
     }
     const cell = { x: Math.floor(pointer.wx), y: Math.floor(pointer.wy) };
     if (drag.kind === 'ruler') drag.end = cell;
+    else if (drag.kind === 'fogrect') drag.end = snapCorner({ x: pointer.wx, y: pointer.wy });
+    else if (drag.kind === 'box') {
+      drag.end = { x: pointer.wx, y: pointer.wy };
+      const r = boxRect();
+      const s = currentScene();
+      boxed = new Set(Object.values(s?.tokens || {}).filter((o) => {
+        const half = (o.size || 1) / 2;
+        return canControl(o) && tokenShown(s, o) && o.x + half >= r.x && o.x + half <= r.x + r.w && o.y + half >= r.y && o.y + half <= r.y + r.h;
+      }).map((o) => o.id));
+    }
     else if (drag.kind === 'draw') {
       const last = drag.pts[drag.pts.length - 1];
       if (Math.hypot(pointer.wx - last.x, pointer.wy - last.y) > 0.08 && drag.pts.length < 800) drag.pts.push({ x: pointer.wx, y: pointer.wy });
@@ -1011,6 +1194,12 @@ export function createBoard(canvas) {
       d.x = pointer.wx - drag.grab.x;
       d.y = pointer.wy - drag.grab.y;
       drag.snapped = { x: Math.round(d.x), y: Math.round(d.y) };
+      for (const o of drag.others) {
+        const od = display.get(o.id);
+        if (!od) continue;
+        od.x = o.origin.x + d.x - drag.origin.x;
+        od.y = o.origin.y + d.y - drag.origin.y;
+      }
       drag.moved = true;
     } else if (drag.kind === 'brush') continueBuild(cell);
   });
@@ -1024,8 +1213,31 @@ export function createBoard(canvas) {
         tk.x = drag.snapped.x;
         tk.y = drag.snapped.y;
         send('token:update', { sceneId: s.id, id: tk.id, patch: { x: tk.x, y: tk.y } });
+        for (const { id, origin } of drag.others) {
+          const o = s.tokens[id];
+          if (!o) continue;
+          o.x = origin.x + drag.snapped.x - drag.origin.x;
+          o.y = origin.y + drag.snapped.y - drag.origin.y;
+          send('token:update', { sceneId: s.id, id, patch: { x: o.x, y: o.y } });
+        }
         emit('tokens');
+      } else if (drag.toggle) togglePick(tk.id);
+      else if (drag.inGroup) {
+        // a plain click on one of the group goes back to just that one
+        store.group = new Set();
+        store.selected = tk.id;
+        emit('selection', tk.id);
       }
+    } else if (drag.kind === 'box') {
+      if (boxed.size) pickGroup([...(store.group.size ? store.group : store.selected ? [store.selected] : []), ...boxed]);
+      else if (Math.hypot(drag.end.x - drag.start.x, drag.end.y - drag.start.y) < 0.2) select(null);
+      boxed = new Set();
+    } else if (drag.kind === 'fogcorner') addFogCorner({ x: pointer.wx, y: pointer.wy });
+    else if (drag.kind === 'fogrect' && s) {
+      const r = boxRect();
+      const { x, y, w, h } = r;
+      if (w && h) applyFog(s, cellsInPolygon(s.map, [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]));
+      else emit('hint', 'Drag across the squares to reveal or hide.');
     } else if (drag.kind === 'brush' || drag.kind === 'room') finishBuild();
     else if (drag.kind === 'draw' && s) {
       const len = drag.pts.reduce((sum, p, k) => (k ? sum + Math.hypot(p.x - drag.pts[k - 1].x, p.y - drag.pts[k - 1].y) : 0), 0);
@@ -1079,7 +1291,11 @@ export function createBoard(canvas) {
     endDrag();
   };
   canvas.addEventListener('pointerup', liftFinger);
-  canvas.addEventListener('pointercancel', liftFinger);
+  canvas.addEventListener('pointercancel', (e) => {
+    if (['fogcorner', 'fogrect', 'box'].includes(drag?.kind)) drag = null;
+    boxed = new Set();
+    liftFinger(e);
+  });
 
   function removeDrawingAt(s, at) {
     const d = at && drawingAt(s, at.x, at.y);
@@ -1106,6 +1322,14 @@ export function createBoard(canvas) {
 
   canvas.addEventListener('dblclick', (e) => {
     updatePointer(e);
+    if (store.tool === 'fog') {
+      if (fogPoly?.length >= 3) finishFogPoly();
+      else if (fogPoly?.length === 1) {
+        dropShape(); // the second click of closing a shape on its first corner
+        emit('fog-corners', 0);
+      }
+      return;
+    }
     const s = currentScene();
     if (!s) return;
     const x = Math.floor(pointer.wx);
@@ -1168,7 +1392,7 @@ export function createBoard(canvas) {
   }
 
   function cursorFor(tool) {
-    if (tool === 'select') return 'default';
+    if (tool === 'select' || tool === 'group') return 'default';
     if (tool === 'ping') return 'cell';
     return 'crosshair';
   }
@@ -1185,19 +1409,46 @@ export function createBoard(canvas) {
       undo();
       return;
     }
+    if (document.querySelector('dialog[open]') || canvas.offsetParent === null) return;
+    if (fogPoly && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Enter') finishFogPoly();
+      else {
+        dropShape();
+        emit('fog-corners', 0);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && store.isGM) {
+      const k = e.key.toLowerCase();
+      // leave normal copying alone when some text is highlighted
+      if (k === 'c' && pickedTokens().length && !String(window.getSelection())) {
+        e.preventDefault();
+        copyPicked();
+        return;
+      }
+      if (k === 'v' && clipboard.length) {
+        e.preventDefault();
+        pasteCopied();
+        return;
+      }
+    }
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'h' && store.isGM) {
+      hidePicked();
+      return;
+    }
     const s = currentScene();
     const tk = s?.tokens[store.selected];
     if (tk && canControl(tk)) {
       const moves = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
       if (moves[e.key]) {
         e.preventDefault();
-        tk.x += moves[e.key][0];
-        tk.y += moves[e.key][1];
-        send('token:update', { sceneId: s.id, id: tk.id, patch: { x: tk.x, y: tk.y } });
+        movePicked(...moves[e.key]);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        send('token:remove', { sceneId: s.id, id: tk.id });
+        removePicked();
         return;
       }
     }
@@ -1228,7 +1479,8 @@ export function createBoard(canvas) {
   window.addEventListener('blur', () => (spaceDown = false));
 
   function select(id) {
-    if (store.selected === id) return;
+    if (store.selected === id && !store.group.size) return;
+    store.group = new Set();
     store.selected = id;
     emit('selection', id);
   }
@@ -1304,6 +1556,7 @@ export function createBoard(canvas) {
     const b = store.build.brush;
     const off = Math.floor((b - 1) / 2);
     const changes = [];
+    const blank = map.floor.includes(PAPER) ? PAPER : 0; // rubbing out a page leaves clean page
     for (let y = cell.y - off; y < cell.y - off + b; y++)
       for (let x = cell.x - off; x < cell.x - off + b; x++) {
         if (!inBounds(map, x, y)) continue;
@@ -1317,7 +1570,7 @@ export function createBoard(canvas) {
           scatterAt(s, map, x, y, i);
         } else if (store.tool === 'erase') {
           if (map.walls[i]) changes.push([i, 'w', 0]);
-          else if (map.floor[i]) changes.push([i, 'f', 0]);
+          else if (map.floor[i] !== blank) changes.push([i, 'f', blank]);
           const gone = map.props.filter((p) => Math.floor(p.x) === x && Math.floor(p.y) === y);
           if (gone.length) {
             map.props = map.props.filter((p) => !gone.includes(p));
@@ -1378,7 +1631,7 @@ export function createBoard(canvas) {
           changes.push([idx(map, x, y), 'f', store.build.terrain]);
           changes.push([idx(map, x, y), 'w', 0]);
         }
-      commitChanges(changes, true);
+      commitChanges(changes, r);
       return;
     }
     const stroke = drag.stroke;
@@ -1401,13 +1654,13 @@ export function createBoard(canvas) {
     return [...last.values()].map(([i, l]) => [i, l, l === 'f' ? map.floor[i] : map.walls[i]]);
   }
 
-  function commitChanges(changes, withWalls = false) {
+  function commitChanges(changes, room = null) {
     const s = currentScene();
     const stroke = new Map();
     applyLocal(changes, stroke);
     const all = [...changes];
-    if (withWalls && store.build.autoWall !== false) {
-      for (const i of autoWall(s.map)) {
+    if (room && store.build.autoWall !== false) {
+      for (const i of [...wallAround(s.map, room), ...autoWall(s.map)]) {
         if (!stroke.has(`${i}w`)) stroke.set(`${i}w`, [i, 'w', 0]);
         all.push([i, 'w', WALL.WALL]);
       }
@@ -1452,6 +1705,12 @@ export function createBoard(canvas) {
     fit,
     centerOn,
     undo,
+    copyPicked,
+    pasteCopied,
+    hidePicked,
+    removePicked,
+    clearPicked: () => select(null),
+    canPaste: () => clipboard.length > 0,
     addPing(p) {
       pings.push(p);
       if (p.focus) centerOn(p.x, p.y);

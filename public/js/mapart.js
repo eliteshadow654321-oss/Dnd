@@ -6,7 +6,7 @@ import { WALL } from './shared/map.js';
 import { cellHash as hash } from './textures.js';
 
 const TAU = Math.PI * 2;
-const T = { void: 0, stone: 1, wood: 2, grass: 3, dirt: 4, water: 5, sand: 6, lava: 7, cobble: 8, snow: 9, marble: 10, deep: 11 };
+const T = { void: 0, stone: 1, wood: 2, grass: 3, dirt: 4, water: 5, sand: 6, lava: 7, cobble: 8, snow: 9, marble: 10, deep: 11, paper: 12 };
 
 // smooth value noise in world (square) units
 function lattice(ix, iy, s) {
@@ -29,7 +29,7 @@ const fbm = (x, y, s) => noise(x, y, s) * 0.6 + noise(x * 2.1, y * 2.1, s + 7) *
 
 const BASE = {
   [T.stone]: [92, 94, 100], [T.wood]: [120, 82, 50], [T.grass]: [76, 118, 56], [T.dirt]: [121, 96, 70], [T.water]: [44, 104, 136],
-  [T.sand]: [201, 176, 122], [T.lava]: [70, 26, 14], [T.cobble]: [104, 100, 94], [T.snow]: [223, 230, 236], [T.marble]: [214, 209, 200], [T.deep]: [26, 68, 96],
+  [T.sand]: [201, 176, 122], [T.lava]: [70, 26, 14], [T.cobble]: [104, 100, 94], [T.snow]: [223, 230, 236], [T.marble]: [214, 209, 200], [T.deep]: [26, 68, 96], [T.paper]: [226, 214, 186],
 };
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)},${a})`;
 
@@ -140,6 +140,10 @@ function soften(ctx, box, alpha = 0.18) {
 }
 
 const PAINT = {
+  [T.paper](ctx, box) {
+    blotches(ctx, box, BASE[T.paper], 21, 0.07, 0.16);
+    soften(ctx, box, 0.05);
+  },
   [T.stone](ctx, box, px) {
     ctx.fillStyle = '#2a2b30';
     ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
@@ -602,7 +606,7 @@ function wallStyle(map, x, y) {
   for (let dy = -2; dy <= 2; dy++)
     for (let dx = -2; dx <= 2; dx++) {
       const f = floorAt(map, x + dx, y + dy);
-      if (f <= 0 || isWall(map, x + dx, y + dy)) continue;
+      if (f <= 0 || f === T.paper || isWall(map, x + dx, y + dy)) continue;
       if (BUILT.has(f)) built++;
       else wild++;
     }

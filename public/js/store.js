@@ -14,6 +14,7 @@ export const store = {
   chat: [],
   initiative: { entries: [], turn: 0, round: 1, active: false },
   selected: null, // token id
+  group: new Set(), // token ids, when several are picked at once (includes the selected one)
   ai: { enemies: false, party: false, claude: false, solo: false },
   notes: '',
   handouts: [],
@@ -28,7 +29,7 @@ export const store = {
   tool: 'select',
   template: 'circle', // spell area shape
   drawColor: null,
-  fogBrush: { reveal: true, size: 3 },
+  fogBrush: { reveal: true, size: 3, shape: 'brush' }, // shape: brush, rect or poly
   fogPreview: false, // GM: see the map the way players do
   voice: { on: false, roster: [], speaking: new Set() },
   build: { terrain: 1, brush: 1, prop: 'tree', mode: 'paint' },
@@ -50,6 +51,13 @@ export function currentScene() {
 
 export function canControl(token) {
   return !!token && (store.isGM || token.owner === store.playerId);
+}
+
+/** Every token picked right now that you're allowed to move. */
+export function pickedTokens() {
+  const s = currentScene();
+  const ids = store.group.size ? [...store.group] : [store.selected];
+  return ids.map((id) => s?.tokens[id]).filter(canControl);
 }
 
 export function myTokens() {

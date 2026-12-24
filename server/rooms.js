@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createMap } from '../public/js/shared/map.js';
-import { generate } from '../public/js/shared/generator.js';
+import { createMap, PAPER } from '../public/js/shared/map.js';
 import { cleanFog } from '../public/js/shared/vision.js';
 import { dbEnabled, saveRoomDb } from './db.js';
 
@@ -55,7 +54,7 @@ export function cleanAmbience(a) {
 
 export function createRoom(name) {
   const code = newCode();
-  const scene = createScene('Starting dungeon', generate('dungeon', 32, 22, Date.now()), { light: 'dark' });
+  const scene = createScene('Scene 1', createMap(32, 22, PAPER), { light: 'day' });
   const room = {
     code,
     name: (name || 'New table').slice(0, 60),
@@ -161,7 +160,7 @@ export function librarySummary(room, isGM) {
   return (room.library || []).filter((p) => isGM || p.shared).map((p) => ({
     id: p.id, name: p.name, source: p.source, shared: !!p.shared, ts: p.ts,
     counts: { monsters: p.monsters.length, spells: p.spells.length, items: p.items.length, tables: p.tables.length, docs: p.docs.length },
-    monsters: p.monsters.map((m) => [m.name, m.cr]),
+    monsters: p.monsters.map((m) => [m.name, m.cr, m.size || 1, m.type || '']),
     tables: p.tables.map((t) => t.name),
   }));
 }

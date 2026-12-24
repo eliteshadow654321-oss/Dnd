@@ -6,37 +6,44 @@ A virtual tabletop for D&D that runs in your browser. Build or import a battle m
 
 - **Easy map builder.** Paint the ground, drag out rooms (walls go up by themselves), draw walls, drop in doors, fill areas, and place objects like trees, torches, chests and pillars. Ctrl+Z undoes. Or upload your own map image and build on top of it.
 - **Hand-drawn look, no asset packs.** Every floor, wall and object is drawn by the app, with soft wall shadows, flickering torch and campfire light, and shimmering water and lava.
+- **Starts on a blank page.** New tables and new scenes open on an empty sheet. Draw your own rooms on it (they get their walls), or import a picture to trace over.
 - **Real-time table.** Everyone sees moves, map edits, and rolls instantly. Players can open and close doors (double-click).
-- **Tokens.** Add characters and creatures with a picture, HP, AC and size. Quick monsters (Goblin, Orc, Ogre, Troll…) drop in with one click. Damage/heal buttons, conditions, bloodied markers, and hide-from-players for ambushes.
-- **Dice.** One-click dice tray with advantage/disadvantage and modifiers, or type `/r 2d6+3 for Longsword`. Rolls happen on the server so nobody can fudge them. Secret GM rolls (`/gr`). Natural 20s get a little celebration.
+- **Tokens.** Add characters and creatures with a picture, HP, AC and size. Monsters (Goblin, Orc, Ogre, Troll…) drop in from the Monsters list. Damage/heal buttons, conditions, bloodied markers, and hide-from-players for ambushes.
+- **Dice.** One-click dice tray with advantage/disadvantage and modifiers, or type `/r 2d6+3 for Longsword`. Rolls happen on the server so nobody can fudge them. Secret GM rolls (`/gr`). Natural 20s get a little celebration. 3D dice tumble across the map for everyone and land on the server's numbers; each person can switch them off next to the dice.
+- **Move a whole group.** Shift+click tokens, Shift+drag a box, or use the Group tool (good on tablets), then drag one to move them all. The GM can also hide, copy and paste a group, even onto another scene.
 - **Turn order.** Roll initiative for everyone in one click; the order sorts itself and the current turn glows on the map.
 - **Scenes.** Prep the next map while players are still exploring this one, then move everyone over.
 - **Solo play.** No group tonight? Pick one to four heroes (Fighter, Rogue, Wizard, Cleric) and explore a generated dungeon. Monster groups wait in the rooms ahead; when one spots you, initiative is rolled and the AI fights back.
 - **AI-controlled monsters.** Turn on "AI controls the monsters" and enemies take their own turns: they path around walls, archers keep their distance, they gang up on the wounded, and cowards flee when a fight turns. Players attack by picking an attack on their token and clicking a target; the server rolls to hit and damage.
 - **Encounter simulator.** "Test this fight" plays the battle on your map hundreds of times with AI on both sides, then tells you how often the party wins, how long it lasts, who goes down, and whether it's Easy, Medium, Hard or Deadly. "Watch it play out" runs one fight live on the map.
-- **GM toolbox** (the GM tab):
+- **A table that stays out of the way.** Five tools on the left (related ones share a button), five tabs on the right (Log, Combat, Tokens, Journal, World), and the side panel folds away when you want the whole map.
+- **GM toolbox** (inside the Tokens, Journal and World tabs):
   - *Generators:* NPCs with a look, a manner and a secret; names for people, taverns, shops and places; treasure by challenge level; rumors and plot hooks. Share any result in chat, save it to your notes, or drop an NPC on the map.
   - *Encounter builder:* add monsters or roll a random Easy/Medium/Hard/Deadly fight for your party's level, see its XP and difficulty by the rules, test it in the simulator against the heroes on the map, then place it (optionally hidden for an ambush).
-  - *Monster lookup:* searchable stat blocks with one-click "Add to map".
+  - *Monster lookup:* searchable stat blocks with one-click "Add to map", filtered by type, size, challenge and source. Monsters from your Library show up here too.
   - *Notes:* a private notebook that saves as you type.
   - *Handouts:* write letters, clues and pictures ahead of time and reveal them when the moment comes; they pop up on every player's screen and stay in their Handouts list.
   - *Table:* session timer, short and long rests for the party, and a conditions cheat sheet.
 - **Measuring and pings.** Ruler shows distance in feet. Ping a spot for everyone (GM can shift-click to pull everyone's view there).
-- **Fog of war and lighting.** Free, built in, and on by default in solo play. "Heroes' sight" reveals what the party's tokens can see: walls and closed doors throw real shadows, and places you've been stay dimly remembered. In dark scenes heroes see only torch- and fire-lit areas plus as far as their darkvision (set per token). Or reveal the map by hand with the fog brush. The GM sees through the fog, with a "See as players" preview.
+- **Fog of war and lighting.** Free, built in, and on by default in solo play. "Heroes' sight" reveals what the party's tokens can see: walls and closed doors throw real shadows, and places you've been stay dimly remembered. In dark scenes heroes see only torch- and fire-lit areas plus as far as their darkvision (set per token). Or reveal the map by hand: paint with the brush, drag a box, or click out any shape. The GM sees through the fog, with a "See as players" preview.
 - **Drawing and spell areas.** Freehand drawing for everyone (works with touch and pens). Spell areas (circle, cone, line, cube) snap to the grid, light up the squares they cover by the 5e rules, and show how many creatures are caught.
-- **Character sheets.** Abilities, saves, skills with proficiency and expertise, spell slots you tick off, features, spells and inventory. Click anything to roll it (with advantage or disadvantage). The math is done for you. Solo heroes come with sheets filled in.
-- **Voice chat.** Click "Join voice" to talk to your table, no Discord needed. Mute button, and a green ring shows who's speaking.
+- **Character sheets.** Everything on one page: hit points with damage and heal, saves, skills and senses down the side, and tabs for Actions, Spells, Inventory, Features, About and Notes. Click any number to roll it, with advantage or disadvantage. Changes save by themselves. "Edit sheet" opens up the numbers when you need to change them by hand.
+- **Inventory that does the math.** Put on armor or swap weapons and your armor class and attacks follow, magic bonuses included. Buy from the SRD price list with your own coins, add anything by name, and see how much you're carrying.
+- **Feats and more than one class.** Take a feat in place of ability points, and split levels between up to three classes. Hit points, spell slots, hit dice, training and cantrips are added up by the rules. (Only Grappler is in the free rules; other feats show a one-line reminder and point to the book.)
+- **Voice chat.** Click the microphone at the top to talk to your table, no Discord needed. Mute button, and a green ring shows who's speaking.
 - **Weather and ambient sound.** Rain, storm (with lightning and thunder), snow, fog, embers and ash over the map. Ambient soundscapes (dungeon, cave, rain, storm, wind, forest, tavern, fire, waves) are generated in the browser, so there's nothing to download or license. The GM sets them per scene; each player switches sound on and sets their own volume.
 - **Rules Sage.** Click "📖 Rules" or type `/ask how does grappling work?` and get a short, plain answer from the 5e SRD. Only you see it (use `/askall` to share). With a Claude key it answers anything; without one it answers from built-in rule notes.
 - **Zones with living NPCs.** The GM draws a zone (rectangle, circle or freehand) and picks who lives there: townsfolk, market, tavern crowd, guards, temple, camp or shady folk. NPCs appear, wander inside the zone without ever leaving it, mutter to themselves when heroes pass, and talk back when a player double-clicks one. Each has a name, a job, a look, a manner, a rumor and a secret (only the GM sees the secret). With a Claude key they hold real in-character conversations and remember what was said; without one they answer with built-in lines.
 - **Whispers.** `/w Name message` sends a private message.
-- **Character builder.** "Create a character" in the Tokens tab walks you through ancestry, class, background, ability scores (standard array, point buy or 4d6), skills and expertise, and starting gear, all from the free SRD 5.1. The finished character lands on the map with AC, hit points, attacks, spell slots and a full sheet. "Level up" on the sheet adds hit points, features, spell slots and ability increases for you.
+- **Characters page.** Every character you've made, with a full sheet view, level up, copy, rename, import and download. They're saved in your browser, ready for any table.
+- **Character builder.** Its own page, one section at a time: class, background, species, abilities, equipment, spells, details. Each section explains itself in plain words and comes with good picks already filled in, plus a "Pick for me" button, and equipment can be a ready-made set or bought with starting gold, so a first-timer can press Next all the way. Details holds a picture (it becomes the token), looks, personality and backstory, with a die for ideas. Starting above level 1 gives you the ability points you've earned. Finished characters can be opened again and edited. The last page adds up every modifier and shows where each number came from. There are 72 species and 53 backgrounds for the 2014 rules, with the simple ones up front and the rest a search away. Entries from paid books give names, numbers and a short reminder in our own words, never the book's text. Quick build does it in three choices. Started from a table, the finished character walks straight onto the map.
+- **Classes page.** All 13 classes and 118 subclasses: search by name or book, see what you get at every level, and start a character from any of them. Free-rules subclasses are explained in full; for the rest it lists the features by level and links to where the rules are.
 - **2024 rules too.** The character builder offers the 2014 rules (SRD 5.1) or the 2024 rules (SRD 5.2): the 2024 species, backgrounds that raise your ability scores and give an origin feat, paladins and rangers casting from level 1, and weapon mastery notes. The Rules Sage knows the main 2024 changes.
 - **Import from D&D Beyond.** Paste a public D&D Beyond character link (or its JSON) into Import on the sheet. Scores, skills, saves, spells, slots, HP, AC, coins, gear and features come across.
 - **Combat bookkeeping.** Click a spell area to roll saves for everyone inside: pick the spell (or type the save, DC and damage), and Emberhold rolls each save, applies full or half damage and any condition, with a timer if it lasts. Casting a concentration spell starts concentration; taking damage rolls the Constitution save for you. Conditions and spells count down at the start of each creature's turn.
 - **Session recaps.** The GM can write a recap of the session (fights, who fell, big rolls, spells) into everyone's Journal, by hand or automatically when the session timer stops. If the server has a Claude key and the GM allows it, Claude writes it as a short story instead.
 - **Backups.** The GM downloads the whole campaign, pictures included, as one file, and restores it from the start page on any Emberhold server.
-- **Spells, rests and death saves.** Spellcasters pick their cantrips and spells in the builder (about 150 SRD spells up to 3rd level, each with a short description). The sheet's Spellbook casts them: it spends the right slot, posts the spell to chat and rolls its dice, with cantrips growing at levels 5, 11 and 17. Short rests spend hit dice to heal; long rests bring back hit points, slots and abilities. At 0 hit points the sheet shows death saves, rolled by the table so everyone sees them. Coins live on the sheet too.
+- **Spells, rests and death saves.** Spellcasters pick their cantrips and spells in the builder (over 500: the SRD spells, plus ones from other books as a one-line reminder with a link to the full rules). The sheet's Spellbook casts them: it spends the right slot, posts the spell to chat and rolls its dice, with cantrips growing at levels 5, 11 and 17. Short rests spend hit dice to heal; long rests bring back hit points, slots and abilities. At 0 hit points the sheet shows death saves, rolled by the table so everyone sees them. Coins live on the sheet too.
 - **Import your character.** On any character sheet, press Import and choose a file exported from Emberhold or Foundry VTT (dnd5e), or paste a character from anywhere as text. Ability scores, class and level, ancestry, AC, HP, speed, saves, skills (with expertise), spell slots, spells and weapons come across. Export saves a character as a file to take to another table.
 - **Journal.** A Journal tab for everyone: every handout you've been given, party notes the whole table can edit, and private notes only you can see. The GM can reveal a handout to everyone or to just some players.
 - **Saved encounters.** Build an encounter, press "Save for later", and drop it on any map in one click from the saved list.
@@ -71,15 +78,18 @@ Voice connects players' browsers directly, using a public STUN server to find ea
 
 | Key | What it does |
 | --- | --- |
-| V / R / P | Move, Measure, Ping |
+| V / M / R / P | Move, Group, Measure, Ping |
 | D / T | Draw, Spell areas |
 | H / Z | Fog brush, Zones (GM) |
 | B | Open the map builder (GM) |
 | G / F | Toggle grid, fit map to screen |
 | Space + drag, right-drag | Pan the map |
 | Mouse wheel | Zoom |
-| Arrow keys | Nudge the selected token |
-| Delete | Remove the selected token |
+| Shift+click, Shift+drag | Pick several tokens |
+| Ctrl+C / Ctrl+V | Copy and paste tokens (GM) |
+| Shift+H | Hide or show what's picked (GM) |
+| Arrow keys | Nudge what's picked |
+| Delete | Remove what's picked |
 | Ctrl+Z | Undo a map edit (GM) |
 | Enter | Jump to chat |
 

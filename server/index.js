@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { roll } from '../public/js/shared/dice.js';
-import { validateMap, validateProp, resizeMap, createMap, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
+import { validateMap, validateProp, resizeMap, createMap, PAPER, TERRAIN, PROPS, clampSize } from '../public/js/shared/map.js';
 import { parse as parseDice } from '../public/js/shared/dice.js';
 import { simulate, resolveAttack, attacksOf, gap, lineOfSight, sideOf, alive, narrate } from '../public/js/shared/combat.js';
 import { HEROES } from '../public/js/shared/bestiary.js';
@@ -502,9 +502,9 @@ io.on('connection', (socket) => {
     if (!requireGM()) return;
     let map;
     try {
-      map = createMap(data?.w ?? 30, data?.h ?? 20, 3);
+      map = createMap(data?.w ?? 30, data?.h ?? 20, PAPER);
     } catch {
-      map = createMap(30, 20, 3);
+      map = createMap(30, 20, PAPER);
     }
     const s = createScene(str(data?.name, 40) || 'New scene', map, { light: 'day' });
     room.scenes[s.id] = s;
@@ -582,7 +582,7 @@ io.on('connection', (socket) => {
     if (data.resize) {
       map = resizeMap(s.map, data.w, data.h);
     } else if (data.clear) {
-      map = createMap(s.map.w, s.map.h, Number.isInteger(data.fill) ? data.fill : 0);
+      map = createMap(s.map.w, s.map.h, TERRAIN[data.fill] ? data.fill : 0);
     } else {
       map = validateMap(data.map);
     }

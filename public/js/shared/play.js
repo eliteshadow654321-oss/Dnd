@@ -2,7 +2,7 @@
 // Pure functions: the server rolls the dice and applies the patch, so everyone sees a fair result.
 import { roll as rollDice } from './dice.js';
 import { abilityMod, profForLevel, cleanSheet } from './sheet.js';
-import { CLASSES } from './builder.js';
+import { CLASSES, abilityFor, classParts, slotsFor } from './builder.js';
 import { spellByName, castDice } from './spells.js';
 
 const ORD = (n) => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
@@ -15,6 +15,12 @@ export function classOf(sheet) {
 }
 
 export const hitDieOf = (sheet) => classOf(sheet)?.hitDie || 8;
+/** Hit dice not spent yet, biggest first: [10, 10, 6] for a fighter 2 / wizard 1. */
+export function hitDicePool(sheet) {
+  const parts = sheet?.classes?.length > 1 ? classParts(sheet) : [];
+  const all = parts.length ? parts.flatMap((p) => Array(p.lv).fill(p.cls.hitDie)).sort((a, b) => b - a) : Array(sheet?.level || 1).fill(hitDieOf(sheet));
+  return all.slice(sheet?.hitDiceUsed || 0);
+}
 export const hitDiceLeft = (sheet) => Math.max(0, (sheet?.level || 1) - (sheet?.hitDiceUsed || 0));
 
 /**
@@ -26,11 +32,14 @@ export function castSpell(token, name, slot) {
   const spell = spellByName(name);
   if (!sheet || !spell) return { error: 'That spell isn’t one Emberhold knows.' };
   if (!sheet.spellList.some((n) => n.toLowerCase() === spell.name.toLowerCase())) return { error: `${spell.name} isn’t on this character’s spell list.` };
-  const mods = abilityMod(sheet.abilities[sheet.spellAbility] || 10);
+  const mods = abilityMod(sheet.abilities[sheet.spellAbility && abilityFor(sheet, spell)] || 10);
   const mod = sheet.spellAbility ? mods : 0;
   let used = 0;
   if (spell.level > 0) {
-    const free = (i) => sheet.slots[i] && sheet.slots[i].used < sheet.slots[i].max;
+    // a warlock's 6th to 9th level slots are Mystic Arcanum: only for the spell of that very level
+    const casters = classParts(sheet).filter((p) => p.cls.caster !== 'none');
+    const pact = (casters.length ? casters.every((p) => p.cls.caster === 'pact') : classOf(sheet)?.caster === 'pact');
+    const free = (i) => sheet.slots[i] && sheet.slots[i].used < sheet.slots[i].max && !(pact && i > 4 && i !== spell.level - 1);
     let i = slot ? slot - 1 : -1;
     if (slot && (slot < spell.level || !free(i))) return { error: `No ${ORD(slot)}-level slot left for ${spell.name}.` };
     if (!slot) for (let k = spell.level - 1; k < 9; k++) if (free(k)) { i = k; break; }
@@ -68,22 +77,25 @@ export function shortRest(token, spend, rollFn = rollDice) {
   const sheet = cleanSheet(token.sheet);
   if (!sheet) return { error: 'This token has no character sheet.' };
   const n = Math.max(0, Math.min(hitDiceLeft(sheet), Math.round(Number(spend) || 0)));
-  const die = hitDieOf(sheet);
+  const dice = hitDicePool(sheet).slice(0, n);
   const con = abilityMod(sheet.abilities.con);
   const lines = [];
   let healed = 0;
   const results = [];
   for (let i = 0; i < n; i++) {
-    const r = rollFn(`1d${die}`);
+    const r = rollFn(`1d${dice[i]}`);
     results.push(r);
     healed += Math.max(0, r.total + con);
   }
   sheet.hitDiceUsed += n;
   const maxHp = token.maxHp || 0;
   const hp = Math.min(maxHp, Math.max(0, token.hp || 0) + healed);
-  if (n) lines.push(`spent ${n} hit ${n === 1 ? 'die' : 'dice'} (d${die} ${con >= 0 ? '+' : ''}${con} each) and got back ${hp - Math.max(0, token.hp || 0)} hit points`);
-  if (classOf(sheet)?.caster === 'pact' && sheet.slots.some((s) => s.used)) {
-    sheet.slots.forEach((s) => (s.used = 0));
+  if (n) lines.push(`spent ${n} hit ${n === 1 ? 'die' : 'dice'} (${[...new Set(dice)].map((d) => `d${d}`).join(', ')} ${con >= 0 ? '+' : ''}${con} each) and got back ${hp - Math.max(0, token.hp || 0)} hit points`);
+  const warlock = classParts(sheet).find((p) => p.cls.caster === 'pact') || (classOf(sheet)?.caster === 'pact' ? { cls: classOf(sheet), lv: sheet.level } : null);
+  // pact slots come back; slots from another class, and Mystic Arcanum, wait for a long rest
+  const pact = warlock ? slotsFor(warlock.cls, warlock.lv).slice(0, 5).map((s) => s.max) : [];
+  if (pact.some((m, i) => m && sheet.slots[i].used)) {
+    pact.forEach((m, i) => (sheet.slots[i].used = Math.max(0, sheet.slots[i].used - m)));
     lines.push('pact magic slots are back');
   }
   const attacks = (token.attacks || []).map((a) => (a.maxUses && a.recharge === 'short' ? { ...a, uses: a.maxUses } : a));

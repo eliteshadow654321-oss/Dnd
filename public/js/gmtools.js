@@ -3,7 +3,7 @@ import { store, on, emit, currentScene } from './store.js';
 import { send, request, uploadImage } from './net.js';
 import { $, $$, esc, toast, modal } from './util.js';
 import { npc, names, loot, rumor, hook, rateEncounter, CR_XP, crLabel, CONDITIONS_HELP } from './shared/tables.js';
-import { MONSTERS } from './shared/bestiary.js';
+import { MONSTERS, SIZE_LABEL, CR_BANDS, typeOf, filterMonsters } from './shared/bestiary.js';
 import { placeToken } from './sidebar.js';
 import { SOUND_LABELS, WEATHER_LABELS } from './ambience.js';
 import { ZONE_THEMES } from './shared/zones.js';
@@ -12,16 +12,6 @@ import { libraryHtml, bindLibrary, libraryMonsters } from './library.js';
 
 const findMonster = (name) => MONSTERS.find((m) => m.name === name) || libraryMonsters().find((m) => m.name === name);
 
-const SECTIONS = [
-  ['mood', '🌧 Atmosphere'],
-  ['tools', '🎲 Generators'],
-  ['encounter', '⚔️ Encounter'],
-  ['monsters', '📖 Monsters'],
-  ['notes', '📝 Notes'],
-  ['handouts', '📜 Handouts'],
-  ['library', '📚 Library'],
-  ['table', '🛠 Table'],
-];
 let section = 'mood';
 let board;
 let results = []; // generator output cards
@@ -32,11 +22,18 @@ let partyLevel = 3;
 let partySizeOverride = null;
 let lastTest = null;
 let monsterQuery = '';
+let monsterFilter = { type: '', size: '', cr: '', source: '' };
 let openMonster = null;
 let notesTimer;
 
 export function initGmTools(b) {
   board = b;
+  on('gm-section', (k) => {
+    if (!store.isGM || (k === section && $('[data-panel=gm]').childElementCount)) return;
+    section = k;
+    render();
+    $('[data-panel=gm]').scrollTop = 0;
+  });
   on('state', () => {
     renderHandoutButton();
     renderTimer();
@@ -48,7 +45,7 @@ export function initGmTools(b) {
   });
   on('tokens', () => store.isGM && section === 'encounter' && renderPartyLine());
   on('encounters', () => store.isGM && section === 'encounter' && render());
-  on('library', () => store.isGM && (section === 'library' || section === 'encounter') && render());
+  on('library', () => store.isGM && ['library', 'encounter', 'monsters'].includes(section) && render());
   on('session', renderTimer);
   for (const evt of ['fog', 'ambience', 'zones', 'scene-view']) on(evt, () => store.isGM && section === 'mood' && render());
   setInterval(renderTimer, 20_000);
@@ -60,14 +57,7 @@ function render() {
   const panel = $('[data-panel=gm]');
   if (!panel) return;
   const scroll = panel.scrollTop;
-  panel.innerHTML = `<div class="gm-nav">${SECTIONS.map(([k, label]) => `<button class="chip ${k === section ? 'on' : ''}" data-sec="${k}">${label}</button>`).join('')}</div>
-    <div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, library: libraryHtml, table: tableHtml })[section]()}</div>`;
-  panel.querySelectorAll('[data-sec]').forEach((b) =>
-    b.addEventListener('click', () => {
-      section = b.dataset.sec;
-      render();
-    }),
-  );
+  panel.innerHTML = `<div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, library: libraryHtml, table: tableHtml })[section]()}</div>`;
   ({ mood: bindMood, tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, library: (p) => bindLibrary(p, { addToEncounter }), table: bindTable })[section](panel);
   panel.scrollTop = scroll;
 }
@@ -407,20 +397,41 @@ function bindEncounter(panel) {
 }
 
 // ---------------------------------------------------------------- monster lookup
+const MON_SHOWN = 60;
 function monstersHtml() {
-  const q = monsterQuery.toLowerCase();
-  const list = MONSTERS.filter((m) => !q || m.name.toLowerCase().includes(q));
+  const all = [...MONSTERS, ...libraryMonsters()];
+  const found = filterMonsters(all, { q: monsterQuery, ...monsterFilter });
+  const types = [...new Set(all.map(typeOf).filter(Boolean))].sort();
+  const sizes = [...new Set(all.map((m) => m.size || 1))].sort();
+  const sources = ['SRD', ...new Set(all.map((m) => m.pack).filter(Boolean))];
+  const pick = (key, label, opts) => `<select data-monf="${key}" aria-label="${label}"><option value="">${label}</option>${opts.map(([v, n]) => `<option value="${esc(String(v))}" ${String(v) === String(monsterFilter[key]) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  const narrowed = monsterQuery || Object.values(monsterFilter).some(Boolean);
+  const keyOf = (m) => `${m.packId || ''}|${m.name}`;
   return `<input id="mon-search" placeholder="Search monsters…" value="${esc(monsterQuery)}" />
-    <div class="list">${list.map((m) => `<div class="mon ${openMonster === m.name ? 'open' : ''}">
-      <button class="mon-head" data-mon="${esc(m.name)}"><b>${esc(m.name)}</b><span class="muted">CR ${crLabel(m.cr)} · ${CR_XP[m.cr]} XP</span></button>
-      ${openMonster === m.name ? `<div class="statblock">
-        <div class="sb-row"><span><b>AC</b> ${m.ac}</span><span><b>HP</b> ${m.hp}</span><span><b>Speed</b> ${m.speed} ft</span><span><b>Init</b> ${m.initMod >= 0 ? '+' : ''}${m.initMod}</span></div>
-        <div class="sb-row"><span><b>Size</b> ${{ 1: 'Medium', 2: 'Large', 3: 'Huge' }[m.size || 1]}</span></div>
-        <div class="sb-title">Actions</div>
-        ${m.attacks.map((a) => `<div class="sb-atk"><b>${esc(a.name)}.</b> ${a.range > 1 ? `Ranged, ${a.range * 5} ft` : 'Melee, 5 ft'}. +${a.bonus} to hit. Hit: ${esc(a.damage)} damage${a.count > 1 ? ` (${a.count} times per turn)` : ''}.</div>`).join('')}
+    <div class="mon-filters">
+      ${pick('type', 'Any type', types.map((t) => [t, t[0].toUpperCase() + t.slice(1)]))}
+      ${pick('size', 'Any size', sizes.map((n) => [n, SIZE_LABEL[n]]))}
+      ${pick('cr', 'Any challenge', CR_BANDS.map(([k, n]) => [k, n]))}
+      ${pick('source', 'Any source', sources.map((x) => [x, x === 'SRD' ? 'Built in (SRD)' : x]))}
+    </div>
+    <div class="mon-count"><span>${found.length} monster${found.length === 1 ? '' : 's'}${found.length > MON_SHOWN ? `, showing the first ${MON_SHOWN}` : ''}</span>${narrowed ? '<button class="btn small" id="mon-clear">Clear filters</button>' : ''}</div>
+    <div class="list">${found.slice(0, MON_SHOWN).map((m) => {
+      const open = openMonster === keyOf(m);
+      return `<div class="mon ${open ? 'open' : ''}">
+      <button class="mon-head" data-mon="${esc(keyOf(m))}"><b>${esc(m.name)}</b><span class="muted">CR ${crLabel(m.cr)}${CR_XP[m.cr] ? ` · ${CR_XP[m.cr]} XP` : ''}</span></button>
+      ${open ? `<div class="statblock">
+        ${m.pack ? `<div class="muted" id="mon-more">Loading from ${esc(m.pack)}…</div>` : statsHtml(m)}
         <div class="row" style="margin-top:6px"><button class="btn small primary" data-place="${esc(m.name)}">Add to map</button><button class="btn small" data-addenc="${esc(m.name)}">Add to encounter</button></div>
       </div>` : ''}
-    </div>`).join('') || '<div class="empty">No monsters match.</div>'}</div>`;
+    </div>`;
+    }).join('') || '<div class="empty">No monsters match. Try clearing a filter.</div>'}</div>`;
+}
+
+function statsHtml(m) {
+  return `<div class="sb-row"><span><b>AC</b> ${m.ac}</span><span><b>HP</b> ${m.hp}</span><span><b>Speed</b> ${m.speed} ft</span><span><b>Init</b> ${m.initMod >= 0 ? '+' : ''}${m.initMod}</span></div>
+        <div class="sb-row"><span><b>Size</b> ${SIZE_LABEL[m.size || 1]}</span>${typeOf(m) ? `<span><b>Type</b> ${typeOf(m)}</span>` : ''}</div>
+        <div class="sb-title">Actions</div>
+        ${m.attacks.map((a) => `<div class="sb-atk"><b>${esc(a.name)}.</b> ${a.range > 1 ? `Ranged, ${a.range * 5} ft` : 'Melee, 5 ft'}. +${a.bonus} to hit. Hit: ${esc(a.damage)} damage${a.count > 1 ? ` (${a.count} times per turn)` : ''}.</div>`).join('')}`;
 }
 
 function bindMonsters(panel) {
@@ -432,6 +443,24 @@ function bindMonsters(panel) {
     again.focus();
     again.setSelectionRange(again.value.length, again.value.length);
   });
+  panel.querySelectorAll('[data-monf]').forEach((x) => x.addEventListener('change', () => {
+    monsterFilter[x.dataset.monf] = x.value;
+    render();
+  }));
+  panel.querySelector('#mon-clear')?.addEventListener('click', () => {
+    monsterQuery = '';
+    monsterFilter = { type: '', size: '', cr: '', source: '' };
+    render();
+  });
+  // an imported monster's full stats stay on the server until you open it
+  const more = panel.querySelector('#mon-more');
+  if (more) {
+    const [packId, ...rest] = openMonster.split('|');
+    request('library:get', { id: packId, kind: 'monsters' }).then((res) => {
+      const m = res?.list?.find((x) => x.name === rest.join('|'));
+      if (more.isConnected) more.outerHTML = m ? statsHtml(m) : '<div class="muted">Could not load this one.</div>';
+    });
+  }
   panel.querySelectorAll('[data-mon]').forEach((b) => b.addEventListener('click', () => {
     openMonster = openMonster === b.dataset.mon ? null : b.dataset.mon;
     render();
@@ -567,7 +596,8 @@ function renderHandoutButton() {
   const n = (store.handouts || []).filter((h) => h.shared).length;
   const b = $('#handouts-btn');
   b.hidden = !n;
-  b.textContent = `📜 Handouts (${n})`;
+  b.title = `Handouts (${n})`;
+  b.dataset.count = n;
 }
 
 // ---------------------------------------------------------------- table tools

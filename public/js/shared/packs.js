@@ -270,7 +270,7 @@ function foundryMonster(d) {
     speed: sys.attributes.movement?.walk,
     initMod: mods.dex,
     size: { tiny: 1, sm: 1, med: 1, lg: 2, huge: 3, grg: 4 }[sys.traits?.size] || 1,
-    attacks,
+    attacks, type: typeof sys.details?.type === 'object' ? sys.details.type?.value : sys.details?.type,
     text: [ABS.map((k) => `${k.toUpperCase()} ${sys.abilities?.[k]?.value ?? 10}`).join('  '), items.filter((i) => i.type === 'feat').map((i) => i.name).join(', '), bio].filter(Boolean).join('\n'),
   };
 }

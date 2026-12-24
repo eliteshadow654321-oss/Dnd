@@ -74,7 +74,7 @@ function renderHandouts() {
     ? `<div class="list">${list.map((h) => `<button type="button" class="list-item" data-open="${h.id}">
         ${h.img ? `<span class="dot" style="background-image:url('${esc(h.img)}');border-radius:6px"></span>` : '<span class="dot" style="background:#3a3326;border-radius:6px">📜</span>'}
         <div class="grow"><div class="title">${esc(h.title)}</div><div class="sub">${h.to?.length ? `For ${h.to.map((p) => esc(name(p))).join(', ')}` : 'For everyone'}${h.ts ? ` · ${timeAgo(h.ts)}` : ''}</div></div></button>`).join('')}</div>`
-    : `<div class="empty">${store.isGM ? 'Handouts you reveal show up here. Write them in the GM tab.' : 'Letters, maps and clues the GM gives you will show up here.'}</div>`;
+    : `<div class="empty">${store.isGM ? 'Handouts you reveal show up here. Write them under Handouts, above.' : 'Letters, maps and clues the GM gives you will show up here.'}</div>`;
   box.onclick = (e) => {
     const b = e.target.closest('[data-open]');
     const h = b && list.find((x) => x.id === b.dataset.open);

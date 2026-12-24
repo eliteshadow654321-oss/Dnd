@@ -30,18 +30,18 @@ export function removeChar(id) {
 /** "Level 3 High Elf Wizard" style summary line. */
 export function charSummary(c) {
   const s = c.sheet || {};
-  return [s.level ? `Level ${s.level}` : '', s.race || s.ancestry || '', s.class || s.cls || ''].filter(Boolean).join(' ');
+  return [s.level ? `Level ${s.level}` : '', s.race || s.ancestry || '', s.class || s.cls || '', s.subclass ? `(${s.subclass})` : ''].filter(Boolean).join(' ');
 }
 
 /** The token data to put on a map: without the browser-only fields. */
 export function charToken(c) {
-  const { savedId, savedAt, id, x, y, owner, ...rest } = c;
+  const { savedId, savedAt, id, x, y, owner, portrait, build, ...rest } = c;
   return rest;
 }
 
 export function downloadChar(c) {
   const token = charToken(c);
-  const blob = new Blob([JSON.stringify(exportCharacter(token), null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...exportCharacter(token), ...(c.portrait ? { portrait: c.portrait } : {}) }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `${(c.name || 'character').replace(/[^\w\- ]+/g, '').trim() || 'character'}.emberhold.json`;
@@ -50,3 +50,15 @@ export function downloadChar(c) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+
+const PICTURE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+/** The picture inside a downloaded character file, if it has a safe one. */
+export function portraitIn(text) {
+  try {
+    const p = JSON.parse(text).portrait;
+    return typeof p === 'string' && p.length < 300_000 && PICTURE.test(p) ? p : '';
+  } catch {
+    return '';
+  }
+}
+export const portraitFile = async (c) => (c.portrait ? new File([await (await fetch(c.portrait)).blob()], 'portrait.jpg', { type: 'image/jpeg' }) : null);

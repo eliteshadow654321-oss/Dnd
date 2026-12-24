@@ -2,7 +2,7 @@
 import { store, on, emit, currentScene } from './store.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, modal } from './util.js';
-import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap } from './shared/map.js';
+import { TERRAIN, MIN_SIZE, MAX_SIZE, createMap, PAPER } from './shared/map.js';
 import { propIcon, PROP_ART, cellHash } from './textures.js';
 import { paintGround } from './mapart.js';
 import { parseUVTT, guessGrid } from './shared/uvtt.js';
@@ -36,7 +36,7 @@ const SCATTER_SETS = [
   ['junk', 'Dungeon junk', ['rubble', 'bones', 'barrel']],
   ['tavern', 'Tavern', ['table', 'chair', 'barrel']],
 ];
-const GROUND_ORDER = [3, 4, 6, 9, 1, 8, 10, 2, 5, 11, 7];
+const GROUND_ORDER = [12, 3, 4, 6, 9, 1, 8, 10, 2, 5, 11, 7];
 
 // Little painted previews, made once and kept.
 const art = new Map();
@@ -257,11 +257,11 @@ async function onClick(e) {
   else if (btn.dataset.density) b.scatterDensity = Number(btn.dataset.density);
   else if (btn.dataset.act === 'bg-clear') return send('map:bg', { sceneId: s.id, bg: null });
   else if (btn.dataset.act === 'clear') {
-    const f = await modal(`<h2>Clear the map?</h2><p class="muted">Everything on “${esc(s.name)}” except tokens will be wiped. You can press Ctrl+Z right after to bring it back.</p>
+    const f = await modal(`<h2>Clear the map?</h2><p class="muted">Everything on “${esc(s.name)}” except tokens will be wiped back to a blank page. You can press Ctrl+Z right after to bring it back.</p>
       <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn danger">Clear it</button></div>`);
     if (f) {
       emit('map:before-replace', { sceneId: s.id, map: s.map });
-      send('map:replace', { sceneId: s.id, clear: true, fill: 3 });
+      send('map:replace', { sceneId: s.id, clear: true, fill: PAPER });
     }
     return;
   } else return;
