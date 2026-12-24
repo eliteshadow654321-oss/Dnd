@@ -1,6 +1,5 @@
 // Right-hand sidebar: chat & dice, tokens, turn order, scenes.
 import { store, on, emit, currentScene, canControl } from './store.js';
-import { openBuilder } from './builder.js';
 import { savedChars, charToken, charSummary } from './savedchars.js';
 import { send, uploadImage } from './net.js';
 import { $, $$, esc, toast, initials, timeAgo, modal } from './util.js';
@@ -10,20 +9,57 @@ import { diceOn, setDiceOn } from './dice3d.js';
 
 let board;
 
-/** Bring a right-hand tab to the front. */
+// Five tabs. Each holds one or more views; a view is a panel, or one section of the DM toolbox.
+const TABS = {
+  log: [['chat', 'Log']],
+  combat: [['combat', 'Selected token'], ['turns', 'Turn order']],
+  tokens: [['party', 'On the map'], ['gm:monsters', 'Monsters'], ['gm:encounter', 'Encounters']],
+  notes: [['journal', 'Journal'], ['gm:notes', 'DM notes'], ['gm:handouts', 'Handouts'], ['gm:library', 'Library']],
+  world: [['scenes', 'Scenes'], ['gm:mood', 'Atmosphere'], ['gm:tools', 'Generators'], ['gm:table', 'Table']],
+};
+const lastView = {};
+let current = 'chat';
+const viewsOf = (tab) => TABS[tab].filter(([v]) => store.isGM || (!v.startsWith('gm:') && v !== 'scenes'));
+
+/** Bring a side tab, or one of the views inside it, to the front. */
 export function showTab(name) {
-  const t = $(`.tabs .tab[data-tab=${name}]`);
-  if (!t || t.offsetParent === null) return;
-  $$('.tabs .tab').forEach((x) => x.classList.toggle('active', x === t));
-  $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== name));
+  const tab = TABS[name] ? name : Object.keys(TABS).find((k) => TABS[k].some(([v]) => v === name));
+  if (!tab) return;
+  const views = viewsOf(tab);
+  const view = views.find(([v]) => v === (TABS[name] && name !== 'combat' ? lastView[tab] : name))?.[0] || views[0]?.[0];
+  if (!view) return;
+  lastView[tab] = view;
+  current = view;
+  $$('.tabs .tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+  if (tab === 'log') $('.tabs .tab[data-tab=log]').classList.remove('unread');
+  const sub = $('#subtabs');
+  sub.hidden = views.length < 2;
+  sub.innerHTML = views.map(([v, l]) => `<button type="button" data-view="${v}" class="${v === view ? 'on' : ''}">${l}</button>`).join('');
+  const panel = view.split(':')[0];
+  $$('.tab-body').forEach((p) => (p.hidden = p.dataset.panel !== panel));
+  if (panel === 'gm') emit('gm-section', view.slice(3));
+}
+
+function foldPanel(folded) {
+  $('#table').classList.toggle('folded', folded);
+  const b = $('#panel-toggle');
+  b.textContent = folded ? '‹' : '›';
+  b.title = folded ? 'Bring the side panel back' : 'Fold the side panel away';
+  b.setAttribute('aria-label', b.title);
 }
 
 export function initSidebar(b) {
   board = b;
   // tabs
-  $$('.tabs .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  $$('.tabs .tab').forEach((t) => t.addEventListener('click', () => (t.dataset.tab === 'combat' && lastView.combat ? showTab(lastView.combat) : showTab(t.dataset.tab))));
+  $('#subtabs').addEventListener('click', (e) => {
+    const v = e.target.closest('[data-view]')?.dataset.view;
+    if (v) showTab(v);
+  });
+  $('#panel-toggle').addEventListener('click', () => foldPanel(!$('#table').classList.contains('folded')));
   initDice();
   on('state', () => {
+    showTab(current);
     renderChat();
     renderParty();
     renderTurns();
@@ -178,6 +214,7 @@ export function renderChatMessage(m, fresh) {
   }
   log.append(div);
   if (atBottom || fresh) log.scrollTop = log.scrollHeight;
+  if (fresh && current !== 'chat') $('.tabs .tab[data-tab=log]').classList.add('unread');
   if (fresh && m.roll?.crit) {
     const f = document.createElement('div');
     f.className = `crit-flash ${m.roll.crit === 'fail' ? 'fail' : ''}`;
@@ -243,28 +280,19 @@ function renderParty() {
   const section = (title, list) => (list.length ? `<div class="section-title">${title}</div><div class="list">${list.map(item).join('')}</div>` : '');
   const saved = savedChars();
   panel.innerHTML = `
-    <div class="row"><button class="btn primary" id="build-char-btn" style="flex:1">✨ Create a character</button><button class="btn" id="add-token-btn" title="${store.isGM ? 'A token with your own stats' : 'Skip the builder and type your own stats'}">＋ ${store.isGM ? 'Token' : 'Quick add'}</button></div>
+    <div class="row"><button class="btn primary" id="build-char-btn" style="flex:1">Create a character</button><button class="btn" id="add-token-btn" title="${store.isGM ? 'A token with your own stats' : 'Skip the builder and type your own stats'}">＋ ${store.isGM ? 'Token' : 'Quick add'}</button></div>
     ${saved.length ? `<div class="section-title">Your saved characters <span class="muted" style="text-transform:none;letter-spacing:0">click to add to the map</span></div>
       <div class="saved-chars">${saved.map((c) => `<button class="btn small" data-saved="${esc(c.savedId)}" title="${esc(charSummary(c))}">${esc(c.name || 'Unnamed')}</button>`).join('')}</div>` : ''}
-    ${store.isGM ? `<div class="section-title">Quick monsters <span class="muted" style="text-transform:none;letter-spacing:0">click to drop on the map</span></div>
-      <div class="presets">${MONSTERS.map((m, k) => `<button class="btn small" data-monster="${k}">${m.name}</button>`).join('')}</div>` : ''}
     ${section(store.isGM ? 'Your tokens' : 'Your characters', mine)}
     ${section('Party', pcs)}
     ${section(store.isGM ? 'Creatures & NPCs' : 'Others on the map', others)}
     ${tokens.length ? '' : '<div class="empty">No tokens yet. Add one to get started!</div>'}`;
   panel.querySelector('#add-token-btn').addEventListener('click', () => tokenForm());
-  panel.querySelector('#build-char-btn').addEventListener('click', () => openBuilder((t) => placeToken(t)));
+  panel.querySelector('#build-char-btn').addEventListener('click', () => window.open(`/characters?table=${encodeURIComponent(store.code)}&seat=${seat}#new`, '_blank'));
   panel.querySelectorAll('[data-saved]').forEach((b) =>
     b.addEventListener('click', () => {
       const c = savedChars().find((x) => x.savedId === b.dataset.saved);
       if (c) placeToken(charToken(c));
-    }),
-  );
-  panel.querySelectorAll('[data-monster]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const m = MONSTERS[b.dataset.monster];
-      const count = Object.values(s.tokens).filter((t) => t.name.startsWith(m.name)).length;
-      placeToken({ ...m, maxHp: m.hp, attacks: m.attacks.map((a) => ({ ...a })), name: count ? `${m.name} ${count + 1}` : m.name, kind: 'monster' });
     }),
   );
   panel.querySelectorAll('[data-token]').forEach((el) =>
@@ -280,6 +308,18 @@ function renderParty() {
 function renderPartySelection() {
   $$('[data-panel=party] [data-token]').forEach((el) => el.classList.toggle('sel', el.dataset.token === store.selected || store.group.has(el.dataset.token)));
 }
+
+// a character finished on the Characters page (opened from this very tab) walks straight onto the map
+const seat = Math.random().toString(36).slice(2, 10);
+window.addEventListener('storage', (e) => {
+  if (e.key === 'emberhold:characters' && store.code) renderParty();
+  if (e.key !== 'emberhold:bring' || !e.newValue) return;
+  const b = JSON.parse(e.newValue);
+  const c = b.code === store.code && b.seat === seat && savedChars().find((x) => x.savedId === b.savedId);
+  if (!c) return;
+  placeToken(charToken(c));
+  toast(`${c.name} has joined the map.`, 'good');
+});
 
 let recentPlacements = [];
 export function placeToken(data) {

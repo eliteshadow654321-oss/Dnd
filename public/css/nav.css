@@ -1,0 +1,14 @@
+/* The bar across the top of every page outside the table. */
+.site-nav { display: flex; align-items: center; gap: 26px; padding: 0 28px; min-height: 56px; background: #1e1611; border-bottom: 1px solid var(--line); }
+.site-nav .site-brand { display: flex; align-items: center; gap: 8px; font: 700 19px var(--display); letter-spacing: 0.03em; color: #f6e3b4; text-decoration: none; }
+.site-nav .brand-mark { margin: 0; background: radial-gradient(circle at 50% 65%, #ffe3a3 0 20%, #f6a63c 50%, #c5531b 80%); }
+.site-nav nav { display: flex; gap: 4px; align-self: stretch; }
+.site-nav nav a { display: flex; align-items: center; padding: 0 14px; color: var(--muted); text-decoration: none; font-weight: 700; font-size: 15px; border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
+.site-nav nav a:hover { color: var(--text); }
+.site-nav nav a.on { color: var(--text); border-bottom-color: var(--ember); }
+.site-nav .site-cta { margin-left: auto; text-decoration: none; font-size: 14px; }
+@media (max-width: 640px) {
+  .site-nav { padding: 0 12px; gap: 8px; }
+  .site-nav nav a { padding: 0 9px; }
+  .site-nav a.btn.site-cta { display: none; }
+}

@@ -176,7 +176,16 @@ const UPCAST = {
 };
 for (const s of SPELLS) if (s.roll && UPCAST[s.name]) s.roll.up = UPCAST[s.name];
 
-const LETTER = { bard: 'B', cleric: 'C', druid: 'D', paladin: 'P', ranger: 'R', sorcerer: 'S', warlock: 'K', wizard: 'W' };
+// the artificer isn't in the free rules, but plenty of the spells it can learn are
+for (const n of ['Acid Splash', 'Dancing Lights', 'Fire Bolt', 'Guidance', 'Light', 'Mage Hand', 'Mending', 'Message', 'Poison Spray', 'Prestidigitation', 'Ray of Frost', 'Resistance', 'Shocking Grasp', 'Spare the Dying',
+  'Alarm', 'Cure Wounds', 'Detect Magic', 'Disguise Self', 'Expeditious Retreat', 'Faerie Fire', 'False Life', 'Feather Fall', 'Grease', 'Identify', 'Jump', 'Longstrider', 'Purify Food and Drink', 'Sanctuary',
+  'Aid', 'Alter Self', 'Arcane Lock', 'Blur', 'Continual Flame', 'Darkvision', 'Enhance Ability', 'Enlarge/Reduce', 'Heat Metal', 'Invisibility', 'Lesser Restoration', 'Levitate', 'Magic Mouth', 'Magic Weapon', 'Protection from Poison', 'Rope Trick', 'See Invisibility', 'Spider Climb', 'Web',
+  'Blink', 'Create Food and Water', 'Dispel Magic', 'Fly', 'Glyph of Warding', 'Haste', 'Protection from Energy', 'Revivify', 'Water Breathing', 'Water Walk']) {
+  const s = SPELLS.find((x) => x.name === n);
+  if (s) s.classes += 'A';
+}
+
+const LETTER = { artificer: 'A', bard: 'B', cleric: 'C', druid: 'D', paladin: 'P', ranger: 'R', sorcerer: 'S', warlock: 'K', wizard: 'W' };
 export const spellByName = (n) => SPELLS.find((s) => s.name.toLowerCase() === String(n).toLowerCase());
 export const spellsFor = (classKey, maxLevel = 9) => SPELLS.filter((s) => s.classes.includes(LETTER[classKey] || '?') && s.level <= maxLevel);
 
@@ -195,12 +204,15 @@ const KNOWN = {
 /** How many cantrips and spells a character picks at this level. */
 export function spellCounts(classKey, level, mod = 0) {
   const c = CANTRIPS[classKey];
-  const cantrips = c ? c[Math.min(level, 10) - 1] : 0;
+  const cantrips = classKey === 'artificer' ? (level >= 14 ? 4 : level >= 10 ? 3 : 2) : c ? c[Math.min(level, 10) - 1] : 0;
   let spells = 0;
   let how = 'known';
   if (KNOWN[classKey]) spells = byLevel(KNOWN[classKey], level);
   else if (classKey === 'paladin') {
     spells = level < 2 ? 0 : Math.max(1, mod + Math.floor(level / 2));
+    how = 'prepared';
+  } else if (classKey === 'artificer') {
+    spells = Math.max(1, mod + Math.floor(level / 2));
     how = 'prepared';
   } else if (classKey === 'cleric' || classKey === 'druid') {
     spells = Math.max(1, mod + level);

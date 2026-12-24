@@ -3,6 +3,7 @@
 // functions that turn builder choices into a finished token and sheet, and level it up.
 import { ABILITIES, SKILLS, blankSheet, cleanSheet, abilityMod, profForLevel } from './sheet.js';
 import { spellByName, spellCounts } from './spells.js';
+import { SUBCLASSES, defaultSubclass, findSubclass } from './subclasses.js';
 
 const AB = ABILITIES.map((a) => a.key);
 const skillKey = (name) => SKILLS.find((s) => s.name.toLowerCase() === name.toLowerCase())?.key;
@@ -54,6 +55,16 @@ export const ANCESTRIES = [
 // ---------------------------------------------------------------- backgrounds
 export const BACKGROUNDS = [
   { key: 'acolyte', name: 'Acolyte', skills: ['insight', 'religion'], text: 'You served in a temple. Shelter of the Faithful: you and your companions get free healing and care at temples of your faith.', gear: 'Holy symbol, prayer book, 5 sticks of incense, vestments, common clothes, 15 gp' },
+  // Emberhold's own ready-made pasts: any two skills that fit, as the rules allow
+  { key: 'town-guard', name: 'Town guard', skills: ['athletics', 'intimidation'], text: 'You walked the walls at night and broke up fights by day.', gear: 'Old uniform badge, a whistle, a lantern, common clothes, 10 gp' },
+  { key: 'street-kid', name: 'Street kid', skills: ['sleight', 'stealth'], text: 'You grew up with no home, quick fingers and a good sense of when to run.', gear: 'A small knife, a map of the city’s back alleys, a pet mouse, common clothes, 10 gp' },
+  { key: 'book-keeper', name: 'Library apprentice', skills: ['arcana', 'history'], text: 'You spent your youth among dusty shelves, reading things you weren’t supposed to.', gear: 'Ink and quill, a half-finished notebook, a library key, common clothes, 10 gp' },
+  { key: 'healers-helper', name: 'Healer’s helper', skills: ['medicine', 'insight'], text: 'You mixed herbs and held hands at a village healer’s door.', gear: 'Bundle of dried herbs, clean bandages, a mortar and pestle, common clothes, 10 gp' },
+  { key: 'woods-child', name: 'Child of the woods', skills: ['survival', 'nature'], text: 'You were raised far from any road and know the forest better than any town.', gear: 'A hunting trap, an animal’s tooth on a cord, a walking staff, traveler’s clothes, 10 gp' },
+  { key: 'stage-player', name: 'Traveling player', skills: ['performance', 'persuasion'], text: 'You went from town to town with a painted wagon, singing for your supper.', gear: 'A musical instrument, a stage costume, a letter from an admirer, 10 gp' },
+  { key: 'deckhand', name: 'Deckhand', skills: ['athletics', 'perception'], text: 'You hauled ropes, watched the horizon and learned to sleep in a storm.', gear: '50 ft of rope, a lucky coin, a belaying pin, common clothes, 10 gp' },
+  { key: 'con-artist', name: 'Smooth talker', skills: ['deception', 'persuasion'], text: 'You could sell a farmer his own cow, and once you did.', gear: 'A set of fine clothes, a fake seal, a deck of marked cards, 10 gp' },
+  { key: 'estate-heir', name: 'Heir to a small estate', skills: ['history', 'persuasion'], text: 'You had tutors, manners and a family name that opens some doors.', gear: 'Fine clothes, a signet ring, a family letter, 10 gp' },
   { key: 'custom', name: 'Your own background', choose: 2, text: 'Make up your own past: a soldier, sailor, scholar, street kid… Pick any two skills that fit it.', gear: 'A set of clothes, a keepsake from your past, 10 gp' },
   // 2024 rules: each background raises three abilities (+2/+1 or +1/+1/+1) and gives an origin feat
   { key: 'acolyte-2024', rules: '2024', name: 'Acolyte', abilities: ['int', 'wis', 'cha'], feat: 'Magic Initiate (Cleric)', skills: ['insight', 'religion'], text: 'You served in a temple, copying texts and helping at rites.', gear: 'Calligrapher’s supplies, book of prayers, holy symbol, parchment, robe, 8 gp' },
@@ -105,58 +116,62 @@ const ARMOR = {
 // ---------------------------------------------------------------- classes
 // caster: full | half | pact | none. Features: [level, name, what it does]
 export const CLASSES = [
+  { key: 'artificer', name: 'Artificer', hitDie: 8, saves: ['con', 'int'], primary: ['int', 'con'], skillCount: 2, skills: ['Arcana', 'History', 'Investigation', 'Medicine', 'Nature', 'Perception', 'Sleight of Hand'], caster: 'artificer', spellAbility: 'int',
+    blurb: 'An inventor who puts magic into everyday things.', kits: [{ name: 'Light crossbow and scale mail', armor: 'scale', shield: true, weapons: ['lightCrossbow', 'dagger'], gear: 'Scale mail, shield, light crossbow and 20 bolts, dagger, thieves’ tools, dungeoneer’s pack' }],
+    cantrips: ['Fire Bolt', 'Mending'], spells: ['Cure Wounds', 'Faerie Fire', 'Detect Magic'], heal: 'Cure Wounds', subclass: [3, 'Artificer Specialist'], beyondSrd: true,
+    features: [[1, 'Magical Tinkering', 'Give tiny objects a small magical trick, like light, a smell or a recorded message.'], [1, 'Spellcasting', 'Intelligence-based spells cast through your tools; prepare spells each day.'], [2, 'Infuse Item', 'Turn ordinary gear into magic items after a long rest.'], [3, 'The Right Tool for the Job', 'Make a set of artisan’s tools out of magic.'], [6, 'Tool Expertise', 'Double proficiency with tools.'], [7, 'Flash of Genius', 'Use your reaction to add Intelligence to a nearby check or save.'], [10, 'Magic Item Adept', 'Attune to four magic items, and craft simple ones faster.'], [11, 'Spell-Storing Item', 'Put a low-level spell in an object for anyone to use.'], [14, 'Magic Item Savant', 'Attune to five magic items, whatever they require.'], [18, 'Magic Item Master', 'Attune to six magic items.'], [20, 'Soul of Artifice', 'A bonus to saves for each attuned item, and a way to cheat death.']] },
   { key: 'barbarian', name: 'Barbarian', hitDie: 12, saves: ['str', 'con'], primary: ['str', 'con'], skillCount: 2,
     skills: ['Animal Handling', 'Athletics', 'Intimidation', 'Nature', 'Perception', 'Survival'], caster: 'none', unarmored: 'con',
     blurb: 'A fierce warrior who fights in a battle rage.', kits: [{ name: 'Greataxe and handaxes', armor: 'none', weapons: ['greataxe', 'handaxe'], gear: 'Greataxe, two handaxes, explorer’s pack, four javelins' }],
     subclass: [3, 'Path of the Berserker'],
-    features: [[1, 'Rage', 'Bonus action: advantage on Strength checks and saves, +2 melee damage, resistance to bludgeoning, piercing and slashing. Uses grow with level.'], [1, 'Unarmored Defense', 'AC 10 + Dex + Con without armor.'], [2, 'Reckless Attack', 'Advantage on your Strength attacks this turn, but attacks against you have advantage too.'], [2, 'Danger Sense', 'Advantage on Dex saves against effects you can see.'], [3, 'Frenzy (Berserker)', 'While raging, make one melee attack as a bonus action each turn; exhaustion after.'], [5, 'Extra Attack', 'Attack twice when you take the Attack action.'], [5, 'Fast Movement', '+10 ft. speed without heavy armor.'], [7, 'Feral Instinct', 'Advantage on initiative.'], [9, 'Brutal Critical', 'One extra weapon die on critical hits.'], [11, 'Relentless Rage', 'Drop to 1 hp instead of 0 while raging (Con save).'], [15, 'Persistent Rage', 'Rage only ends early if you choose.'], [18, 'Indomitable Might', 'Strength checks are at least your Strength score.'], [20, 'Primal Champion', '+4 Strength and Constitution.']] },
+    features: [[1, 'Rage', 'Bonus action: advantage on Strength checks and saves, +2 melee damage, resistance to bludgeoning, piercing and slashing. Uses grow with level.'], [1, 'Unarmored Defense', 'AC 10 + Dex + Con without armor.'], [2, 'Reckless Attack', 'Advantage on your Strength attacks this turn, but attacks against you have advantage too.'], [2, 'Danger Sense', 'Advantage on Dex saves against effects you can see.'], [5, 'Extra Attack', 'Attack twice when you take the Attack action.'], [5, 'Fast Movement', '+10 ft. speed without heavy armor.'], [7, 'Feral Instinct', 'Advantage on initiative.'], [9, 'Brutal Critical', 'One extra weapon die on critical hits.'], [11, 'Relentless Rage', 'Drop to 1 hp instead of 0 while raging (Con save).'], [15, 'Persistent Rage', 'Rage only ends early if you choose.'], [18, 'Indomitable Might', 'Strength checks are at least your Strength score.'], [20, 'Primal Champion', '+4 Strength and Constitution.']] },
   { key: 'bard', name: 'Bard', hitDie: 8, saves: ['dex', 'cha'], primary: ['cha', 'dex'], skillCount: 3, skills: 'any', caster: 'full', spellAbility: 'cha',
     blurb: 'A magician of music and words who inspires allies.', kits: [{ name: 'Rapier and lute', armor: 'leather', weapons: ['rapier', 'dagger'], gear: 'Rapier, dagger, leather armor, lute, entertainer’s pack' }],
     cantrips: ['Vicious Mockery', 'Mage Hand'], spells: ['Healing Word', 'Charm Person', 'Thunderwave', 'Faerie Fire'], heal: 'Healing Word', subclass: [3, 'College of Lore'],
-    features: [[1, 'Bardic Inspiration', 'Bonus action: give an ally a d6 to add to one roll. Uses = Charisma modifier per long rest; the die grows with level.'], [1, 'Spellcasting', 'Charisma-based spells.'], [2, 'Jack of All Trades', 'Add half your proficiency to checks you aren’t proficient in.'], [2, 'Song of Rest', 'Allies regain extra hit points on a short rest.'], [3, 'Expertise', 'Double proficiency in two skills.'], [3, 'Cutting Words (Lore)', 'Use Inspiration to subtract from an enemy’s roll.'], [5, 'Font of Inspiration', 'Inspiration comes back on a short rest.'], [6, 'Countercharm', 'Help allies resist fear and charms.'], [10, 'Magical Secrets', 'Learn spells from any class.']] },
+    features: [[1, 'Bardic Inspiration', 'Bonus action: give an ally a d6 to add to one roll. Uses = Charisma modifier per long rest; the die grows with level.'], [1, 'Spellcasting', 'Charisma-based spells.'], [2, 'Jack of All Trades', 'Add half your proficiency to checks you aren’t proficient in.'], [2, 'Song of Rest', 'Allies regain extra hit points on a short rest.'], [3, 'Expertise', 'Double proficiency in two skills.'], [5, 'Font of Inspiration', 'Inspiration comes back on a short rest.'], [6, 'Countercharm', 'Help allies resist fear and charms.'], [10, 'Magical Secrets', 'Learn spells from any class.'], [20, 'Superior Inspiration', 'Regain one Inspiration when you roll initiative with none left.']] },
   { key: 'cleric', name: 'Cleric', hitDie: 8, saves: ['wis', 'cha'], primary: ['wis', 'con'], skillCount: 2, skills: ['History', 'Insight', 'Medicine', 'Persuasion', 'Religion'], caster: 'full', spellAbility: 'wis',
     blurb: 'A priestly champion who wields divine magic.', kits: [{ name: 'Mace, shield and scale mail', armor: 'scale', shield: true, weapons: ['mace', 'lightCrossbow'], gear: 'Mace, scale mail, shield, light crossbow and 20 bolts, priest’s pack, holy symbol' }],
     cantrips: ['Sacred Flame', 'Guidance', 'Light'], spells: ['Cure Wounds', 'Bless', 'Healing Word', 'Shield of Faith', 'Guiding Bolt'], heal: 'Cure Wounds', subclass: [1, 'Life Domain'],
-    features: [[1, 'Spellcasting', 'Wisdom-based spells; prepare spells each day.'], [1, 'Disciple of Life (Life Domain)', 'Healing spells restore extra hit points (2 + spell level).'], [2, 'Channel Divinity', 'Turn Undead, or Preserve Life to heal several allies.'], [5, 'Destroy Undead', 'Turned weak undead are destroyed.'], [8, 'Divine Strike', 'Extra radiant damage once per turn.'], [10, 'Divine Intervention', 'Call on your god for help.']] },
+    features: [[1, 'Spellcasting', 'Wisdom-based spells; prepare spells each day.'], [2, 'Channel Divinity', 'Turn Undead, or your domain’s own power, once per short rest.'], [5, 'Destroy Undead', 'Turned weak undead are destroyed.'], [10, 'Divine Intervention', 'Call on your god for help.']] },
   { key: 'druid', name: 'Druid', hitDie: 8, saves: ['int', 'wis'], primary: ['wis', 'con'], skillCount: 2, skills: ['Arcana', 'Animal Handling', 'Insight', 'Medicine', 'Nature', 'Perception', 'Religion', 'Survival'], caster: 'full', spellAbility: 'wis',
     blurb: 'A priest of nature who can take animal shapes.', kits: [{ name: 'Scimitar and wooden shield', armor: 'leather', shield: true, weapons: ['scimitar', 'quarterstaff'], gear: 'Wooden shield, scimitar, leather armor, explorer’s pack, druidic focus' }],
     cantrips: ['Produce Flame', 'Druidcraft'], spells: ['Cure Wounds', 'Entangle', 'Faerie Fire', 'Thunderwave'], heal: 'Cure Wounds', subclass: [2, 'Circle of the Land'],
-    features: [[1, 'Druidic', 'The secret language of druids.'], [1, 'Spellcasting', 'Wisdom-based spells; prepare spells each day.'], [2, 'Wild Shape', 'Turn into a beast you have seen, twice per short rest.'], [2, 'Natural Recovery (Land)', 'Regain some spell slots on a short rest.'], [18, 'Timeless Body', 'You age slowly.'], [20, 'Archdruid', 'Unlimited Wild Shape.']] },
+    features: [[1, 'Druidic', 'The secret language of druids.'], [1, 'Spellcasting', 'Wisdom-based spells; prepare spells each day.'], [2, 'Wild Shape', 'Turn into a beast you have seen, twice per short rest.'], [18, 'Timeless Body', 'You age slowly.'], [20, 'Archdruid', 'Unlimited Wild Shape.'], [18, 'Beast Spells', 'Cast spells while in Wild Shape.']] },
   { key: 'fighter', name: 'Fighter', hitDie: 10, saves: ['str', 'con'], primary: ['str', 'con'], skillCount: 2, skills: ['Acrobatics', 'Animal Handling', 'Athletics', 'History', 'Insight', 'Intimidation', 'Perception', 'Survival'], caster: 'none',
     blurb: 'A master of weapons and armor.', kits: [
       { name: 'Longsword, shield and chain mail', armor: 'chain', shield: true, weapons: ['longsword', 'lightCrossbow'], gear: 'Chain mail, longsword, shield, light crossbow and 20 bolts, dungeoneer’s pack', fightingStyle: 'Defense' },
       { name: 'Greatsword and chain mail', armor: 'chain', weapons: ['greatsword', 'handaxe'], gear: 'Chain mail, greatsword, two handaxes, dungeoneer’s pack', fightingStyle: 'Great Weapon Fighting' },
       { name: 'Longbow and leather', armor: 'leather', weapons: ['longbow', 'shortsword'], gear: 'Leather armor, longbow and 20 arrows, two shortswords, explorer’s pack', fightingStyle: 'Archery' }],
     subclass: [3, 'Champion'],
-    features: [[1, 'Fighting Style', 'A combat specialty (from your gear choice).'], [1, 'Second Wind', 'Bonus action: regain 1d10 + fighter level hit points, once per short rest.'], [2, 'Action Surge', 'Take one extra action, once per short rest.'], [3, 'Improved Critical (Champion)', 'Critical hits on 19 or 20.'], [5, 'Extra Attack', 'Attack twice when you take the Attack action (three times at 11, four at 20).'], [9, 'Indomitable', 'Reroll a failed save, once per long rest.']] },
+    features: [[1, 'Fighting Style', 'A combat specialty (from your gear choice).'], [1, 'Second Wind', 'Bonus action: regain 1d10 + fighter level hit points, once per short rest.'], [2, 'Action Surge', 'Take one extra action, once per short rest.'], [5, 'Extra Attack', 'Attack twice when you take the Attack action (three times at 11, four at 20).'], [9, 'Indomitable', 'Reroll a failed save, once per long rest.']] },
   { key: 'monk', name: 'Monk', hitDie: 8, saves: ['str', 'dex'], primary: ['dex', 'wis'], skillCount: 2, skills: ['Acrobatics', 'Athletics', 'History', 'Insight', 'Religion', 'Stealth'], caster: 'none', unarmored: 'wis',
     blurb: 'A martial artist who channels inner power.', kits: [{ name: 'Shortsword and darts', armor: 'none', weapons: ['shortsword', 'dart'], gear: 'Shortsword, 10 darts, explorer’s pack' }],
     subclass: [3, 'Way of the Open Hand'],
-    features: [[1, 'Unarmored Defense', 'AC 10 + Dex + Wis without armor or shield.'], [1, 'Martial Arts', 'Use Dex for unarmed strikes and monk weapons; a bonus unarmed strike after attacking.'], [2, 'Ki', 'Flurry of Blows, Patient Defense and Step of the Wind.'], [2, 'Unarmored Movement', 'Extra speed without armor.'], [3, 'Deflect Missiles', 'Reduce ranged weapon damage with your reaction.'], [4, 'Slow Fall', 'Reduce falling damage.'], [5, 'Extra Attack', 'Attack twice.'], [5, 'Stunning Strike', 'Spend ki to try to stun a creature you hit.'], [7, 'Evasion', 'Take no damage on a successful Dex save, half on a fail.']] },
+    features: [[1, 'Unarmored Defense', 'AC 10 + Dex + Wis without armor or shield.'], [1, 'Martial Arts', 'Use Dex for unarmed strikes and monk weapons; a bonus unarmed strike after attacking.'], [2, 'Ki', 'Flurry of Blows, Patient Defense and Step of the Wind.'], [2, 'Unarmored Movement', 'Extra speed without armor.'], [3, 'Deflect Missiles', 'Reduce ranged weapon damage with your reaction.'], [4, 'Slow Fall', 'Reduce falling damage.'], [5, 'Extra Attack', 'Attack twice.'], [5, 'Stunning Strike', 'Spend ki to try to stun a creature you hit.'], [7, 'Evasion', 'Take no damage on a successful Dex save, half on a fail.'], [6, 'Ki-Empowered Strikes', 'Your unarmed strikes count as magical.'], [7, 'Stillness of Mind', 'Use your action to end being charmed or frightened.'], [10, 'Purity of Body', 'Immune to disease and poison.'], [13, 'Tongue of the Sun and Moon', 'Understand and be understood in any spoken language.'], [14, 'Diamond Soul', 'Proficient in every saving throw; spend ki to reroll one.'], [15, 'Timeless Body', 'No frailty of old age, and no need for food or water.'], [18, 'Empty Body', 'Spend ki to turn invisible or project onto the Astral Plane.'], [20, 'Perfect Self', 'Regain 4 ki when you roll initiative with none left.']] },
   { key: 'paladin', name: 'Paladin', hitDie: 10, saves: ['wis', 'cha'], primary: ['str', 'cha'], skillCount: 2, skills: ['Athletics', 'Insight', 'Intimidation', 'Medicine', 'Persuasion', 'Religion'], caster: 'half', spellAbility: 'cha',
     blurb: 'A holy warrior bound to a sacred oath.', kits: [{ name: 'Longsword, shield and chain mail', armor: 'chain', shield: true, weapons: ['longsword', 'javelin'], gear: 'Chain mail, longsword, shield, five javelins, priest’s pack, holy symbol' }],
     spells: ['Cure Wounds', 'Bless', 'Shield of Faith', 'Divine Favor'], heal: 'Cure Wounds', subclass: [3, 'Oath of Devotion'],
-    features: [[1, 'Divine Sense', 'Sense celestials, fiends and undead nearby.'], [1, 'Lay on Hands', 'A pool of healing equal to 5 × paladin level.'], [2, 'Fighting Style', 'A combat specialty.'], [2, 'Divine Smite', 'Spend a spell slot for 2d8 extra radiant damage on a hit.'], [3, 'Divine Health', 'Immune to disease.'], [5, 'Extra Attack', 'Attack twice.'], [6, 'Aura of Protection', 'You and nearby allies add your Charisma modifier to saves.']] },
+    features: [[1, 'Divine Sense', 'Sense celestials, fiends and undead nearby.'], [1, 'Lay on Hands', 'A pool of healing equal to 5 × paladin level.'], [2, 'Fighting Style', 'A combat specialty.'], [2, 'Divine Smite', 'Spend a spell slot for 2d8 extra radiant damage on a hit.'], [3, 'Divine Health', 'Immune to disease.'], [5, 'Extra Attack', 'Attack twice.'], [6, 'Aura of Protection', 'You and nearby allies add your Charisma modifier to saves.'], [2, 'Spellcasting', 'Charisma-based spells; prepare spells each day.'], [10, 'Aura of Courage', 'You and nearby allies can’t be frightened.'], [11, 'Improved Divine Smite', 'Every melee hit deals 1d8 extra radiant damage.'], [14, 'Cleansing Touch', 'End a spell on yourself or a willing creature.']] },
   { key: 'ranger', name: 'Ranger', hitDie: 10, saves: ['str', 'dex'], primary: ['dex', 'wis'], skillCount: 3, skills: ['Animal Handling', 'Athletics', 'Insight', 'Investigation', 'Nature', 'Perception', 'Stealth', 'Survival'], caster: 'half', spellAbility: 'wis',
     blurb: 'A hunter and tracker of the wilds.', kits: [{ name: 'Longbow and two shortswords', armor: 'scale', weapons: ['longbow', 'shortsword'], gear: 'Scale mail, two shortswords, longbow and 20 arrows, explorer’s pack' }],
     spells: ['Hunter’s Mark', 'Cure Wounds', 'Goodberry'], subclass: [3, 'Hunter'],
-    features: [[1, 'Favored Enemy', 'Advantage on tracking and recalling lore about one kind of creature.'], [1, 'Natural Explorer', 'Expert at travel in one kind of terrain.'], [2, 'Fighting Style', 'A combat specialty.'], [2, 'Spellcasting', 'Wisdom-based spells.'], [3, 'Hunter’s Prey (Hunter)', 'Colossus Slayer: extra 1d8 damage to wounded foes once per turn.'], [5, 'Extra Attack', 'Attack twice.']] },
+    features: [[1, 'Favored Enemy', 'Advantage on tracking and recalling lore about one kind of creature.'], [1, 'Natural Explorer', 'Expert at travel in one kind of terrain.'], [2, 'Fighting Style', 'A combat specialty.'], [2, 'Spellcasting', 'Wisdom-based spells.'], [5, 'Extra Attack', 'Attack twice.'], [3, 'Primeval Awareness', 'Spend a spell slot to sense certain kinds of creatures nearby.'], [8, 'Land’s Stride', 'Natural difficult terrain and plants don’t slow you.'], [10, 'Hide in Plain Sight', 'Camouflage yourself for a big Stealth bonus while still.'], [14, 'Vanish', 'Hide as a bonus action and leave no trail.'], [18, 'Feral Senses', 'Fight unseen creatures without disadvantage.'], [20, 'Foe Slayer', 'Add Wisdom to one attack or damage roll a turn against favored enemies.']] },
   { key: 'rogue', name: 'Rogue', hitDie: 8, saves: ['dex', 'int'], primary: ['dex', 'int'], skillCount: 4, skills: ['Acrobatics', 'Athletics', 'Deception', 'Insight', 'Intimidation', 'Investigation', 'Perception', 'Performance', 'Persuasion', 'Sleight of Hand', 'Stealth'], caster: 'none', expertise: 2,
     blurb: 'A sneaky expert who strikes where it hurts.', kits: [{ name: 'Rapier and shortbow', armor: 'leather', weapons: ['rapier', 'shortbow'], gear: 'Rapier, shortbow and 20 arrows, leather armor, two daggers, thieves’ tools, burglar’s pack' }],
     subclass: [3, 'Thief'],
-    features: [[1, 'Expertise', 'Double proficiency in two skills.'], [1, 'Sneak Attack', 'Extra damage once per turn when you have advantage or an ally is next to the target (1d6, growing every other level).'], [1, 'Thieves’ Cant', 'A secret code.'], [2, 'Cunning Action', 'Dash, Disengage or Hide as a bonus action.'], [3, 'Fast Hands (Thief)', 'Use objects and tools as a bonus action.'], [5, 'Uncanny Dodge', 'Halve an attack’s damage with your reaction.'], [7, 'Evasion', 'Take no damage on a successful Dex save, half on a fail.']] },
+    features: [[1, 'Expertise', 'Double proficiency in two skills.'], [1, 'Sneak Attack', 'Extra damage once per turn when you have advantage or an ally is next to the target (1d6, growing every other level).'], [1, 'Thieves’ Cant', 'A secret code.'], [2, 'Cunning Action', 'Dash, Disengage or Hide as a bonus action.'], [5, 'Uncanny Dodge', 'Halve an attack’s damage with your reaction.'], [7, 'Evasion', 'Take no damage on a successful Dex save, half on a fail.'], [11, 'Reliable Talent', 'Treat any roll under 10 as a 10 on skills you’re proficient in.'], [14, 'Blindsense', 'Know where hidden creatures within 10 ft are.'], [15, 'Slippery Mind', 'Proficient in Wisdom saves.'], [18, 'Elusive', 'Attacks never have advantage against you while you can act.'], [20, 'Stroke of Luck', 'Turn a miss into a hit, or a failed check into a 20, once per rest.']] },
   { key: 'sorcerer', name: 'Sorcerer', hitDie: 6, saves: ['con', 'cha'], primary: ['cha', 'con'], skillCount: 2, skills: ['Arcana', 'Deception', 'Insight', 'Intimidation', 'Persuasion', 'Religion'], caster: 'full', spellAbility: 'cha',
     blurb: 'A spellcaster with magic in the blood.', kits: [{ name: 'Light crossbow and daggers', armor: 'none', weapons: ['lightCrossbow', 'dagger'], gear: 'Light crossbow and 20 bolts, two daggers, component pouch, dungeoneer’s pack' }],
     cantrips: ['Fire Bolt', 'Light', 'Prestidigitation', 'Ray of Frost'], spells: ['Magic Missile', 'Shield'], subclass: [1, 'Draconic Bloodline'],
-    features: [[1, 'Spellcasting', 'Charisma-based spells.'], [1, 'Draconic Resilience', '+1 hp per level, and AC 13 + Dex without armor.'], [2, 'Font of Magic', 'Sorcery points to make spell slots and the other way round.'], [3, 'Metamagic', 'Twist your spells: quicken, extend, twin and more.']] },
+    features: [[1, 'Spellcasting', 'Charisma-based spells.'], [2, 'Font of Magic', 'Sorcery points to make spell slots and the other way round.'], [3, 'Metamagic', 'Twist your spells: quicken, extend, twin and more.'], [20, 'Sorcerous Restoration', 'Regain 4 sorcery points on a short rest.']] },
   { key: 'warlock', name: 'Warlock', hitDie: 8, saves: ['wis', 'cha'], primary: ['cha', 'con'], skillCount: 2, skills: ['Arcana', 'Deception', 'History', 'Intimidation', 'Investigation', 'Nature', 'Religion'], caster: 'pact', spellAbility: 'cha',
     blurb: 'A wielder of magic granted by an otherworldly patron.', kits: [{ name: 'Light crossbow and leather', armor: 'leather', weapons: ['lightCrossbow', 'dagger'], gear: 'Light crossbow and 20 bolts, leather armor, two daggers, component pouch, scholar’s pack' }],
     cantrips: ['Eldritch Blast', 'Minor Illusion'], spells: ['Hellish Rebuke', 'Charm Person'], subclass: [1, 'The Fiend'],
-    features: [[1, 'Otherworldly Patron (The Fiend)', 'Dark One’s Blessing: temporary hit points when you drop a foe.'], [1, 'Pact Magic', 'A few spell slots that come back on a short rest.'], [2, 'Eldritch Invocations', 'Customize your magic.'], [3, 'Pact Boon', 'Chain, blade or tome.']] },
+    features: [[1, 'Pact Magic', 'A few spell slots that come back on a short rest.'], [2, 'Eldritch Invocations', 'Customize your magic.'], [3, 'Pact Boon', 'Chain, blade or tome.'], [11, 'Mystic Arcanum', 'One 6th-level spell a day without a slot, with higher ones at 13, 15 and 17.'], [20, 'Eldritch Master', 'Spend a minute to get your pact slots back, once per long rest.']] },
   { key: 'wizard', name: 'Wizard', hitDie: 6, saves: ['int', 'wis'], primary: ['int', 'con'], skillCount: 2, skills: ['Arcana', 'History', 'Insight', 'Investigation', 'Medicine', 'Religion'], caster: 'full', spellAbility: 'int',
     blurb: 'A scholar of arcane magic.', kits: [{ name: 'Quarterstaff and spellbook', armor: 'none', weapons: ['quarterstaff', 'dagger'], gear: 'Quarterstaff, spellbook, component pouch, scholar’s pack' }],
     cantrips: ['Fire Bolt', 'Mage Hand', 'Light'], spells: ['Magic Missile', 'Shield', 'Sleep', 'Detect Magic', 'Burning Hands', 'Mage Armor'], subclass: [2, 'School of Evocation'],
-    features: [[1, 'Spellcasting', 'Intelligence-based spells from your spellbook.'], [1, 'Arcane Recovery', 'Regain some spell slots on a short rest, once a day.'], [2, 'Sculpt Spells (Evocation)', 'Protect allies from your evocation spells.'], [6, 'Potent Cantrip', 'Half damage even when a target saves against your cantrip.']] },
+    features: [[1, 'Spellcasting', 'Intelligence-based spells from your spellbook.'], [1, 'Arcane Recovery', 'Regain some spell slots on a short rest, once a day.'], [18, 'Spell Mastery', 'Cast one 1st-level and one 2nd-level spell at will.'], [20, 'Signature Spells', 'Two 3rd-level spells always prepared, each free once per short rest.']] },
 ];
 
 // Damage-dealing cantrips we can turn into attacks (range in feet)
@@ -171,11 +186,31 @@ const HALF = [[], [2], [3], [3], [4, 2], [4, 2], [4, 3], [4, 3], [4, 3, 2], [4, 
 // warlock: [slots, slot level]
 const PACT = [[1, 1], [2, 1], [2, 2], [2, 2], [2, 3], [2, 3], [2, 4], [2, 4], [2, 5], [2, 5], [3, 5], [3, 5], [3, 5], [3, 5], [3, 5], [3, 5], [4, 5], [4, 5], [4, 5], [4, 5]];
 export const ASI_LEVELS = [4, 8, 12, 16, 19];
+/** Fighters and rogues get extra ability score improvements. */
+export const asiLevels = (cls) => ({ fighter: [4, 6, 8, 12, 14, 16, 19], rogue: [4, 8, 10, 12, 16, 19] })[cls?.key] || ASI_LEVELS;
+/** The level a class chooses its subclass (always 3 in the 2024 rules). */
+export const subclassLevel = (cls, rules = '2014') => (rules === '2024' ? 3 : cls.subclass[0]);
+/** A subclass's features by level, moved to level 3 where the 2024 rules start them later. */
+export const subclassFeatures = (cls, sub, rules = '2014') => (sub?.features || []).map(([lv, n, d]) => [Math.max(lv, subclassLevel(cls, rules)), n, d]);
+/** The whole 1 to 20 table for a class: what you get at each level. */
+export function classTable(cls) {
+  const subLevels = new Set((SUBCLASSES[cls.key] || []).flatMap((x) => x.features.map(([lv]) => lv)));
+  const shared = [...subLevels].filter((lv) => lv > cls.subclass[0] && SUBCLASSES[cls.key].filter((x) => x.features.some(([l]) => l === lv)).length > SUBCLASSES[cls.key].length / 2);
+  return Array.from({ length: 20 }, (_, i) => {
+    const level = i + 1;
+    const slots = slotsFor(cls, level).map((x) => x.max);
+    return {
+      level, prof: profForLevel(level), slots,
+      features: [...cls.features.filter(([lv]) => lv === level).map(([, n]) => n), ...(level === cls.subclass[0] ? ['Choose a subclass'] : shared.includes(level) ? ['Subclass feature'] : []), ...(asiLevels(cls).includes(level) ? ['Ability Score Improvement'] : [])],
+    };
+  });
+}
 
 export function slotsFor(cls, level, rules = '2014') {
   const out = Array.from({ length: 9 }, () => ({ max: 0, used: 0 }));
   const L = Math.max(1, Math.min(20, level)) - 1;
   if (cls.caster === 'full') FULL[L].forEach((n, i) => (out[i].max = n));
+  if (cls.caster === 'artificer') (L === 0 ? [2] : HALF[L]).forEach((n, i) => (out[i].max = n)); // rounds up, so slots from level 1
   if (cls.caster === 'half') (L === 0 && rules === '2024' ? [2] : HALF[L]).forEach((n, i) => (out[i].max = n)); // 2024: paladins and rangers cast from level 1
   if (cls.caster === 'pact') out[PACT[L][1] - 1].max = PACT[L][0];
   return out;
@@ -219,11 +254,11 @@ export function classSkillOptions(cls) {
 }
 
 // ---------------------------------------------------------------- building the character
-function armorClass(cls, kit, scores) {
+function armorClass(cls, kit, scores, sub) {
   const dex = abilityMod(scores.dex);
   let ac;
   if (kit.armor === 'none' && cls.unarmored) ac = 10 + dex + abilityMod(scores[cls.unarmored]);
-  else if (kit.armor === 'none' && cls.key === 'sorcerer') ac = 13 + dex; // Draconic Resilience
+  else if (kit.armor === 'none' && sub?.key === 'draconic') ac = 13 + dex; // Draconic Resilience
   else {
     const a = ARMOR[kit.armor] || ARMOR.none;
     ac = a.ac + (a.dex === true ? dex : a.dex ? Math.min(a.dex, dex) : 0);
@@ -252,6 +287,8 @@ function weaponAttack(key, scores, prof, kit, level, cls) {
 const cantripDice = (level) => (level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1);
 
 /** Everything a token needs, from the builder's choices. */
+const featureLine = ([lv, n, d, from = '']) => `${n} (level ${lv}${from})${d ? `: ${d}` : ''}`;
+
 export function buildCharacter(choice) {
   const cls = CLASSES.find((c) => c.key === choice.cls);
   const anc = ANCESTRIES.find((a) => a.key === choice.ancestry);
@@ -263,9 +300,13 @@ export function buildCharacter(choice) {
   const scores = finalScores(choice);
   const prof = profForLevel(level);
   const con = abilityMod(scores.con);
+  // once the class is high enough, a subclass: the one picked, or the free-rules one
+  const sub = level >= subclassLevel(cls, rules) ? findSubclass(cls.key, choice.subclass) || defaultSubclass(cls.key) : null;
+  const scales = sub?.key === 'draconic' ? 1 : 0; // Draconic Resilience: one more hit point a level
 
   const sheet = blankSheet();
   sheet.cls = cls.name;
+  if (sub) Object.assign(sheet, { subclassKey: sub.key, subclass: sub.name });
   sheet.race = anc.name;
   sheet.level = level;
   sheet.abilities = scores;
@@ -279,8 +320,8 @@ export function buildCharacter(choice) {
   sheet.classKey = cls.key;
   sheet.ancestryKey = anc.key;
 
-  const perLevel = cls.hitDie / 2 + 1 + con + (anc.hpPerLevel || 0) + (cls.key === 'sorcerer' ? 1 : 0);
-  const maxHp = Math.max(1, cls.hitDie + con + (anc.hpPerLevel || 0) + (cls.key === 'sorcerer' ? 1 : 0) + (level - 1) * Math.max(1, perLevel));
+  const perLevel = cls.hitDie / 2 + 1 + con + (anc.hpPerLevel || 0) + scales;
+  const maxHp = Math.max(1, cls.hitDie + con + (anc.hpPerLevel || 0) + scales + (level - 1) * Math.max(1, perLevel));
 
   const attacks = kit.weapons.map((w) => weaponAttack(w, scores, prof, kit, level, cls));
   if (cls.spellAbility) {
@@ -288,17 +329,19 @@ export function buildCharacter(choice) {
     const c = (Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || []).find((n) => CANTRIP_ATTACKS[n]);
     if (c) attacks.unshift({ name: c, bonus: sm + prof, damage: `${cantripDice(level)}${CANTRIP_ATTACKS[c].die}${c === 'Eldritch Blast' ? '' : ''}`, range: Math.round(CANTRIP_ATTACKS[c].range / 5) });
     const firstSlots = sheet.slots[0].max;
-    if (cls.heal && firstSlots) attacks.push({ name: cls.heal, bonus: 0, damage: `1d${cls.heal === 'Healing Word' ? 4 : 8}+${Math.max(0, sm) + (cls.key === 'cleric' ? 3 : 0)}`, range: cls.heal === 'Healing Word' ? 12 : 1, kind: 'heal', uses: firstSlots, maxUses: firstSlots });
+    if (cls.heal && firstSlots) attacks.push({ name: cls.heal, bonus: 0, damage: `1d${cls.heal === 'Healing Word' ? 4 : 8}+${Math.max(0, sm) + (sub?.key === 'life' ? 3 : 0)}`, range: cls.heal === 'Healing Word' ? 12 : 1, kind: 'heal', uses: firstSlots, maxUses: firstSlots });
   }
 
-  const feats = cls.features.filter(([lv]) => lv <= level).map(([lv, n, d]) => `${n} (level ${lv}): ${d}`);
+  const feats = [
+    ...cls.features.map((f) => [...f, '']), ...subclassFeatures(cls, sub, rules).map((f) => [...f, ` · ${sub.name}`]),
+  ].filter(([lv]) => lv <= level).sort((a, b) => a[0] - b[0]).map(featureLine);
   if (rules === '2024') {
     for (const f of feats2024) feats.unshift(`Origin feat, ${f}: ${ORIGIN_FEATS[f]}`);
     if (MARTIAL.includes(cls.key)) feats.push('Weapon Mastery (2024): use the mastery property (cleave, graze, nick, push, sap, slow, topple or vex) of a few weapons you know.');
   }
   if (kit.fightingStyle) feats.unshift(`Fighting Style: ${kit.fightingStyle}.`);
-  const asi = ASI_LEVELS.filter((l) => l <= level).length;
-  sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats, ...(asi ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 4000);
+  const asi = asiLevels(cls).filter((l) => l <= level).length;
+  sheet.features = [`${anc.name}: ${anc.traits.join(' ')}`, `${bg.name}: ${bg.text}`, ...feats, ...(asi ? [`Ability Score Improvements so far: ${asi} (already in your scores).`] : [])].join('\n').slice(0, 8000);
   if (cls.spellAbility) {
     const cantrips = Array.isArray(choice.cantrips) ? choice.cantrips : cls.cantrips || [];
     const spells = Array.isArray(choice.spellPicks) ? choice.spellPicks : level < 2 && cls.caster === 'half' && rules !== '2024' ? [] : cls.spells || [];
@@ -318,7 +361,7 @@ export function buildCharacter(choice) {
   return {
     name: (choice.name || '').trim().slice(0, 40) || `${anc.name} ${cls.name}`,
     kind: 'pc',
-    ac: armorClass(cls, kit, scores),
+    ac: armorClass(cls, kit, scores, sub),
     hp: maxHp,
     maxHp,
     speed: anc.speed + (cls.key === 'barbarian' && level >= 5 ? 10 : 0) + (cls.key === 'monk' && level >= 2 ? 10 + Math.floor((level - 2) / 4) * 5 : 0),
@@ -333,7 +376,7 @@ export function buildCharacter(choice) {
  * Level a built character up by one. asi: { str: 2 } or { dex: 1, con: 1 } at levels 4, 8, 12, 16, 19.
  * Returns the token patch and a list of what changed, in plain words.
  */
-export function levelUp(token, asi = {}) {
+export function levelUp(token, asi = {}, subclass = '') {
   const sheet = token.sheet || {};
   const cls = CLASSES.find((c) => c.key === sheet.classKey) || CLASSES.find((c) => c.name === sheet.cls);
   if (!cls) throw new Error('Level up needs a class Emberhold knows. Set the class on the sheet first.');
@@ -342,7 +385,12 @@ export function levelUp(token, asi = {}) {
   if (level === sheet.level) throw new Error('Already at level 20.');
   const changes = [];
   const scores = { ...sheet.abilities };
-  if (ASI_LEVELS.includes(level)) {
+  const rules = sheet.rules === '2024' ? '2024' : '2014';
+  const subLv = subclassLevel(cls, rules);
+  const newSub = !sheet.subclassKey && level >= subLv ? findSubclass(cls.key, subclass) || defaultSubclass(cls.key) : null;
+  // characters made before subclasses could be chosen had the free-rules one
+  const sub = newSub || findSubclass(cls.key, sheet.subclassKey);
+  if (asiLevels(cls).includes(level)) {
     const total = Object.values(asi).reduce((a, b) => a + b, 0);
     if (total !== 2) throw new Error('Pick +2 to one ability or +1 to two.');
     for (const [k, v] of Object.entries(asi)) {
@@ -353,13 +401,15 @@ export function levelUp(token, asi = {}) {
   const con = abilityMod(scores.con);
   const oldCon = abilityMod(sheet.abilities.con);
   // fixed hit points per level, plus any Constitution increase backdated
-  const gain = Math.max(1, cls.hitDie / 2 + 1 + con) + (anc?.hpPerLevel || 0) + (cls.key === 'sorcerer' ? 1 : 0) + (con - oldCon) * (level - 1);
+  const gain = Math.max(1, cls.hitDie / 2 + 1 + con) + (anc?.hpPerLevel || 0) + (sub?.key === 'draconic' ? 1 : 0) + (con - oldCon) * (level - 1);
   changes.push(`+${gain} max hit points`);
   if (profForLevel(level) > profForLevel(level - 1)) changes.push(`Proficiency bonus is now +${profForLevel(level)}`);
-  const newFeatures = cls.features.filter(([lv]) => lv === level);
+  const newFeatures = [
+    ...cls.features.filter(([lv]) => lv === level),
+    ...subclassFeatures(cls, sub, rules).filter(([lv]) => lv === level || (newSub && lv < level)).map((f) => [...f, ` · ${sub.name}`]),
+  ];
   for (const [, n] of newFeatures) changes.push(`New: ${n}`);
-  if (cls.subclass?.[0] === level) changes.push(`Subclass: ${cls.subclass[1]}`);
-  const rules = sheet.rules === '2024' ? '2024' : '2014';
+  if (newSub) changes.push(`Subclass: ${newSub.name}`);
   const slots = slotsFor(cls, level, rules);
   if (JSON.stringify(slots.map((s) => s.max)) !== JSON.stringify((sheet.slots || []).map((s) => s.max))) changes.push('More spell slots');
   if (cls.spellAbility) {
@@ -371,17 +421,18 @@ export function levelUp(token, asi = {}) {
   }
 
   // rebuild attacks with the new numbers, keeping any the player added by hand
-  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: rules === '2024' ? 'soldier-2024' : 'custom', rules, level, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
+  const rebuilt = buildCharacter({ cls: cls.key, ancestry: anc?.key || ANCESTRIES[3].key, background: rules === '2024' ? 'soldier-2024' : 'custom', rules, level, subclass: sub?.key, kit: sheet.kit || 0, base: scores, bonusPicks: [], final: true, ...(sheet.spellList?.length ? { cantrips: sheet.spellList.filter((n) => spellByName(n)?.level === 0) } : {}) });
   const known = new Set(rebuilt.attacks.map((a) => a.name));
   const attacks = [...rebuilt.attacks, ...(token.attacks || []).filter((a) => !known.has(a.name))].slice(0, 6);
 
-  const added = newFeatures.map(([lv, n, d]) => `${n} (level ${lv}): ${d}`).join('\n');
+  const added = newFeatures.map(featureLine).join('\n');
   const next = {
     ...sheet,
     level,
+    ...(sub ? { subclassKey: sub.key, subclass: sub.name } : {}),
     abilities: scores,
     slots: slots.map((s, i) => ({ max: s.max, used: Math.min(sheet.slots?.[i]?.used || 0, s.max) })),
-    features: `${sheet.features || ''}${added ? `\n${added}` : ''}`.slice(0, 4000),
+    features: `${sheet.features || ''}${added ? `\n${added}` : ''}`.slice(0, 8000),
   };
   return {
     patch: {
@@ -389,7 +440,7 @@ export function levelUp(token, asi = {}) {
       hp: (token.hp || 0) + gain,
       attacks,
       speed: rebuilt.speed,
-      ...(cls.unarmored ? { ac: rebuilt.ac } : {}),
+      ...(cls.unarmored || (newSub?.key === 'draconic' && !sheet.kit) ? { ac: rebuilt.ac } : {}),
       initMod: (token.initMod ?? abilityMod(sheet.abilities.dex)) - abilityMod(sheet.abilities.dex) + abilityMod(scores.dex),
       sheet: { ...cleanSheet(next), classKey: cls.key, ancestryKey: anc?.key || '', kit: sheet.kit || 0 },
     },

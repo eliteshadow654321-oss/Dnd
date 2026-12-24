@@ -12,16 +12,6 @@ import { libraryHtml, bindLibrary, libraryMonsters } from './library.js';
 
 const findMonster = (name) => MONSTERS.find((m) => m.name === name) || libraryMonsters().find((m) => m.name === name);
 
-const SECTIONS = [
-  ['mood', '🌧 Atmosphere'],
-  ['tools', '🎲 Generators'],
-  ['encounter', '⚔️ Encounter'],
-  ['monsters', '📖 Monsters'],
-  ['notes', '📝 Notes'],
-  ['handouts', '📜 Handouts'],
-  ['library', '📚 Library'],
-  ['table', '🛠 Table'],
-];
 let section = 'mood';
 let board;
 let results = []; // generator output cards
@@ -38,6 +28,12 @@ let notesTimer;
 
 export function initGmTools(b) {
   board = b;
+  on('gm-section', (k) => {
+    if (!store.isGM || (k === section && $('[data-panel=gm]').childElementCount)) return;
+    section = k;
+    render();
+    $('[data-panel=gm]').scrollTop = 0;
+  });
   on('state', () => {
     renderHandoutButton();
     renderTimer();
@@ -61,14 +57,7 @@ function render() {
   const panel = $('[data-panel=gm]');
   if (!panel) return;
   const scroll = panel.scrollTop;
-  panel.innerHTML = `<div class="gm-nav">${SECTIONS.map(([k, label]) => `<button class="chip ${k === section ? 'on' : ''}" data-sec="${k}">${label}</button>`).join('')}</div>
-    <div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, library: libraryHtml, table: tableHtml })[section]()}</div>`;
-  panel.querySelectorAll('[data-sec]').forEach((b) =>
-    b.addEventListener('click', () => {
-      section = b.dataset.sec;
-      render();
-    }),
-  );
+  panel.innerHTML = `<div class="gm-body">${({ mood: moodHtml, tools: toolsHtml, encounter: encounterHtml, monsters: monstersHtml, notes: notesHtml, handouts: handoutsHtml, library: libraryHtml, table: tableHtml })[section]()}</div>`;
   ({ mood: bindMood, tools: bindTools, encounter: bindEncounter, monsters: bindMonsters, notes: bindNotes, handouts: bindHandouts, library: (p) => bindLibrary(p, { addToEncounter }), table: bindTable })[section](panel);
   panel.scrollTop = scroll;
 }
@@ -607,7 +596,8 @@ function renderHandoutButton() {
   const n = (store.handouts || []).filter((h) => h.shared).length;
   const b = $('#handouts-btn');
   b.hidden = !n;
-  b.textContent = `📜 Handouts (${n})`;
+  b.title = `Handouts (${n})`;
+  b.dataset.count = n;
 }
 
 // ---------------------------------------------------------------- table tools

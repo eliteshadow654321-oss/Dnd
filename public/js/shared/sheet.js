@@ -61,7 +61,7 @@ export function cleanSheet(s) {
     });
   }
   out.spellAbility = AB_KEYS.includes(s.spellAbility) ? s.spellAbility : '';
-  out.features = text(s.features, 4000);
+  out.features = text(s.features, 8000);
   out.spells = text(s.spells, 4000);
   out.inventory = text(s.inventory, 4000);
   out.notes = text(s.notes, 4000);
@@ -76,6 +76,8 @@ export function cleanSheet(s) {
   for (const k of Object.keys(out.coins)) out.coins[k] = int(s.coins?.[k], 0, 9_999_999, 0);
   // set by the character builder, so level-up knows the class and ancestry
   if (typeof s.classKey === 'string' && /^[a-z-]{1,30}$/.test(s.classKey)) out.classKey = s.classKey;
+  if (typeof s.subclassKey === 'string' && /^[a-z-]{1,30}$/.test(s.subclassKey)) out.subclassKey = s.subclassKey;
+  if (text(s.subclass, 50).trim()) out.subclass = text(s.subclass, 50).trim();
   if (typeof s.ancestryKey === 'string' && /^[a-z-]{1,30}$/.test(s.ancestryKey)) out.ancestryKey = s.ancestryKey;
   if (Number.isInteger(s.kit) && s.kit >= 0 && s.kit < 6) out.kit = s.kit;
   if (s.rules === '2024') out.rules = '2024';

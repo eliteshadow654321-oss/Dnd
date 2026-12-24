@@ -30,7 +30,7 @@ export function removeChar(id) {
 /** "Level 3 High Elf Wizard" style summary line. */
 export function charSummary(c) {
   const s = c.sheet || {};
-  return [s.level ? `Level ${s.level}` : '', s.race || s.ancestry || '', s.class || s.cls || ''].filter(Boolean).join(' ');
+  return [s.level ? `Level ${s.level}` : '', s.race || s.ancestry || '', s.class || s.cls || '', s.subclass ? `(${s.subclass})` : ''].filter(Boolean).join(' ');
 }
 
 /** The token data to put on a map: without the browser-only fields. */

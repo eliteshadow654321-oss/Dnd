@@ -13,9 +13,9 @@ import { joinVoice, leaveVoice, setMuted, isMuted } from './voice.js';
 import { talkTo } from './tokencard.js';
 import { initJournal } from './journal.js';
 import { initAreaDialog } from './areadialog.js';
-import { openBuilder } from './builder.js';
+import { siteNav } from './site.js';
 import { throwDice } from './dice3d.js';
-import { savedChars, saveChar, removeChar, charSummary, downloadChar } from './savedchars.js';
+import { savedChars } from './savedchars.js';
 
 // ---------------------------------------------------------------- identity
 const LS = {
@@ -108,35 +108,13 @@ $('#play-forms').addEventListener('click', (e) => {
   $('#play-choices .choice')?.focus({ preventScroll: true });
 });
 
-// ---- build a character from the menu: kept in this browser for any table
-$('#lobby-build-btn').addEventListener('click', () =>
-  openBuilder((data) => {
-    saveChar(data);
-    renderMyChars();
-  }, 'Saved in this browser. Add them from the Party tab at any table.'),
-);
+// ---- characters live on their own page; the menu just says how many you have
+siteNav('play');
 function renderMyChars() {
-  const list = savedChars();
-  $('#my-chars').hidden = !list.length;
-  $('#join-chars-note').hidden = !list.length;
-  $('#my-chars ul').innerHTML = list
-    .map((c) => `<li><span class="name">${esc(c.name || 'Unnamed')} <span class="sub">${esc(charSummary(c))}</span></span>
-      <button class="btn small" data-char-dl="${esc(c.savedId)}" title="Save this character as a file">Download</button>
-      <button class="btn small" data-char-del="${esc(c.savedId)}" title="Take off this list in this browser">Forget</button></li>`)
-    .join('');
+  const n = savedChars().length;
+  $('#join-chars-note').hidden = !n;
+  if (n) $('#char-count').textContent = `You have ${n} saved. See them, level them up or make another.`;
 }
-$('#my-chars').addEventListener('click', async (e) => {
-  const dl = e.target.closest('[data-char-dl]')?.dataset.charDl;
-  const del = e.target.closest('[data-char-del]')?.dataset.charDel;
-  const c = savedChars().find((x) => x.savedId === (dl || del));
-  if (!c) return;
-  if (dl) return downloadChar(c);
-  const ok = await modal(`<h2>Forget ${esc(c.name || 'this character')}?</h2><p class="muted">They'll be taken off this browser's list. Download them first if you want to keep a copy.</p>
-    <div class="actions"><button class="btn" value="cancel">Keep</button><button class="btn danger" value="ok">Forget</button></div>`);
-  if (!ok) return;
-  removeChar(c.savedId);
-  renderMyChars();
-});
 
 // restore a table from a backup file: it comes back as a new table, with you as its GM
 $('#restore-btn').addEventListener('click', () => $('#restore-file').click());
@@ -408,19 +386,19 @@ $('#invite-btn').addEventListener('click', async () => {
 function renderVoice() {
   const box = $('#voice-box');
   if (!store.voice.on) {
-    box.innerHTML = '<button id="voice-btn" class="btn small" title="Talk to your table with your microphone">🎙 Join voice</button>';
+    box.innerHTML = '<button id="voice-btn" class="bar-btn" title="Join voice: talk to your table with your microphone" aria-label="Join voice">🎙</button>';
   } else {
     const muted = isMuted();
     box.innerHTML = `<button class="btn small ${muted ? 'danger' : 'live'}" data-v="mute" title="${muted ? 'Unmute' : 'Mute'} your microphone">${muted ? '🔇 Muted' : '🎙 Live'}</button><button class="btn small" data-v="leave" title="Leave voice">Leave</button>`;
   }
-  $('#sound-btn').textContent = soundOn() ? '🔊 Sound' : '🔇 Sound';
+  $('#sound-btn').textContent = soundOn() ? '🔊' : '🔇';
 }
 $('#voice-box').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.id === 'voice-btn') {
     b.disabled = true;
-    b.textContent = 'Connecting…';
+    b.textContent = '…';
     try {
       await joinVoice();
       toast('You’re on voice. Everyone else on voice can hear you.', 'good');
@@ -439,7 +417,7 @@ on('voice-speaking', () => {
 $('#sound-btn').addEventListener('click', () => {
   const s = currentScene();
   modal(`<h2>Sound</h2>
-    <p class="muted">This scene’s ambience: <b>${esc(SOUND_LABELS[s?.ambience?.sound || 'none'])}</b>${store.isGM ? ' (change it in the GM tab, under Atmosphere)' : ''}.</p>
+    <p class="muted">This scene’s ambience: <b>${esc(SOUND_LABELS[s?.ambience?.sound || 'none'])}</b>${store.isGM ? ' (change it under World, Atmosphere)' : ''}.</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="snd-on" ${soundOn() ? 'checked' : ''}/> Play ambient sound on this device</label>
     <label>Volume<input type="range" id="snd-vol" min="0" max="1" step="0.05" value="${getVolume()}"/></label>
     <div class="actions"><button class="btn primary" value="cancel">Done</button></div>`, {
@@ -492,10 +470,30 @@ const TOOL_HINTS = {
 export function setTool(tool) {
   store.tool = tool;
   $$('.toolbar [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  // each main button wears the icon of the tool last used from its group
+  $$('.toolbar [data-main]').forEach((m) => {
+    const pick = m.parentElement.querySelector(`[data-tool=${tool}]`);
+    if (pick) {
+      m.dataset.main = tool;
+      m.innerHTML = pick.innerHTML;
+    }
+    m.classList.toggle('active', m.dataset.main === tool);
+  });
   emit('tool', tool);
   if (TOOL_HINTS[tool]) hint(TOOL_HINTS[tool]);
 }
-$$('.toolbar [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+const closeFlyouts = (except) => $$('.toolbar .flyout').forEach((f) => f !== except && (f.hidden = true));
+$$('.toolbar [data-main]').forEach((m) => m.addEventListener('click', () => {
+  const fly = m.parentElement.querySelector('.flyout');
+  closeFlyouts(fly);
+  setTool(m.dataset.main);
+  if (fly) fly.hidden = !fly.hidden;
+}));
+$$('.toolbar [data-tool]').forEach((b) => b.addEventListener('click', () => {
+  setTool(b.dataset.tool);
+  closeFlyouts();
+}));
+document.addEventListener('pointerdown', (e) => e.target.closest('.toolbar') || closeFlyouts(), true);
 $('#build-toggle').addEventListener('click', () => emit('build-toggle'));
 $('#grid-toggle').addEventListener('click', (e) => e.currentTarget.classList.toggle('active', !board.toggleGrid()));
 $('#fit-btn').addEventListener('click', () => board.fit());
